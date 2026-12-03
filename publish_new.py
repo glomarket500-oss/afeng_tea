@@ -83,7 +83,9 @@ def assert_clean(text, where):
 # ══════════════════════════════════════════════
 # 2. 解析草稿
 # ══════════════════════════════════════════════
-SKIP_HEAD = re.compile(r"^##\s*[📌\s【\[]*(FAQ|常见问题|标签|话题|联系方式|联系|下回预告|预告)")
+# 前缀用 \W* 兼容 emoji（📌📍🍵🏪）与【】括号：草稿自带的「惠州买茶去哪」简版店铺块
+# 必须在这里丢掉，否则会与文末完整版重复出现（2026-11-27 站方点名）
+SKIP_HEAD = re.compile(r"^##\W*(FAQ|常见问题|标签|话题|联系方式|联系|下回预告|预告|惠州买茶去哪|买茶去哪)")
 
 
 SUB_MAP = [
@@ -429,17 +431,42 @@ def load_env():
     return env
 
 
-def gen_image(api_key, prompt, retries=4):
+# 免费 Kolors 按分钟限流（IPM），撞 429 后所有线程一起退避，别各自硬撞。
+_RL_LOCK = threading.Lock()
+_RL_UNTIL = [0.0]
+
+
+def _rl_gate():
+    """若有线程刚撞过 429，其他线程在这里一起等，避免继续撩限流"""
+    while True:
+        with _RL_LOCK:
+            left = _RL_UNTIL[0] - time.time()
+        if left <= 0:
+            return
+        time.sleep(min(left, 5))
+
+
+def _rl_hit(pause):
+    with _RL_LOCK:
+        _RL_UNTIL[0] = max(_RL_UNTIL[0], time.time() + pause)
+
+
+def gen_image(api_key, prompt, retries=6):
     url = "https://api.siliconflow.cn/v1/images/generations"
     payload = {
         "model": "Kwai-Kolors/Kolors",           # ★ 唯一允许：免费
         "prompt": f"{prompt}，{NO_TEXT}",
-        "image_size": "1024x576",
+        # ★ 2026-12-02 起 SiliconFlow 不再接受 1024x576（HTTP 400 code 20015），
+        #   现在只给 1024x1024 / 960x1280 / 768x1024 / 720x1440 / 720x1280 —— 全是方图或竖图。
+        #   取最大的方图 1024x1024，再由 to_webp 居中裁成 869x489（16:9）。
+        "image_size": "1024x1024",
         "num_inference_steps": 20,
         "batch_size": 1,
     }
     data = json.dumps(payload).encode()
+    last = ""
     for att in range(retries):
+        _rl_gate()
         try:
             req = urllib.request.Request(
                 url, data=data,
@@ -456,14 +483,15 @@ def gen_image(api_key, prompt, retries=4):
         except urllib.error.HTTPError as e:
             last = f"HTTP {e.code} {e.read(300).decode('utf-8', 'ignore')}"
             if e.code == 429:          # 免费模型按分钟限流：等一个窗口再试，别把重试次数白烧掉
-                wait = 20 + 10 * att
+                wait = 30 + 15 * att   # 30→45→60→75→90→105 秒，逐次加长
                 print(f"        ⏳ 429 限流，等 {wait}s 后重试（{att+1}/{retries}）", flush=True)
+                _rl_hit(wait)          # 让其他线程也一起退避
                 time.sleep(wait)
                 continue
         except Exception as e:
             last = f"{type(e).__name__}: {e}"
         time.sleep(3 * (att + 1))
-    raise RuntimeError(f"生图失败: {last}")
+    raise RuntimeError(f"生图失败（已试 {retries} 次）: {last}")
 
 
 def to_webp(raw_bytes, out_path, width=None, height=None, quality=82):
@@ -590,7 +618,7 @@ TEAPOT_LAST_KEY = None
 SAFER_SUFFIX = "，纯木质桌面或纯色墙面背景，画面极简，只有茶叶与素面器物，没有任何印刷与标识"
 
 
-IMG_WORKERS = 3   # 并行生图并发数（免费 Kolors 按分钟限流，3 最稳；4 会撞 429）
+IMG_WORKERS = 2   # 并行生图并发数（免费 Kolors 按分钟限流，429 靠 _rl_gate 全局退避；并发 2 最稳）
 
 
 def make_images(prefix, title, sections, slug):
@@ -607,25 +635,31 @@ def make_images(prefix, title, sections, slug):
         teapot_key = prompts[-1]["key"]
     TEAPOT_LAST_KEY = teapot_key
 
-    # 普洱茶专栏：整篇换成普洱场景提示词（茶饼/茶汤为主体、无正脸、无文字）
-    if os.environ.get("AFENG_PHOTO_SRC") == "puer_scene":
-        try:
+    # ── 专栏整篇场景化（2026-11-27）：禁「几篇文章图差不多」──
+    # 站方原话：图片要根据场景来上 AI 图，绝对不能看起来一样的图片出现。
+    # 以前根因：ALT/SCENE 模板 8 条茶图循环复用 → 紫砂篇出来是玻璃公道杯/干茶叶。
+    # 现在：紫砂题材（有「今日一壶」栏目，或标题/正文含紫砂关键词）整篇走
+    #      teapot_daily.scene_pool(seed=slug)，壶为主体；
+    #      普洱篇（AFENG_PHOTO_SRC=puer_scene）整篇走 puer_scenes.scene_pool(seed=slug)，茶饼为主体。
+    _teapot_words = ("紫砂", "宜兴壶", "泥料", "朱泥", "段泥", "绿泥", "紫泥",
+                     "西施壶", "石瓢壶", "全手工", "半手工", "传承人", "壶")
+    _has_teapot = any(isinstance(h, str) and h.startswith("今日一壶") for h, _ in sections) or \
+                  any(w in title for w in ("紫砂", "宜兴", "壶")) or \
+                  sum(w in title + " " + " ".join(" ".join(ps) for _, ps in sections)
+                      for w in _teapot_words) >= 3
+    try:
+        if os.environ.get("AFENG_PHOTO_SRC") == "puer_scene":
             import puer_scenes as PS
-            for p, d in zip(prompts, PS.scene_pool(len(prompts))):
+            for p, d in zip(prompts, PS.scene_pool(len(prompts), seed=slug)):
                 p["desc"] = d
-            print(f"  [普洱场景] {len(prompts)} 张场景提示词（茶饼/茶汤为主体/无文字）")
-        except Exception as e:
-            print(f"  ⚠ 普洱场景提示词生成失败：{type(e).__name__}: {e}")
-
-    # 紫砂专栏：整篇换成场景提示词（以壶为主体、无人物、无文字）
-    if os.environ.get("AFENG_PHOTO_SRC") == "teapot_scene":
-        try:
+            print(f"  [普洱场景] {len(prompts)} 张场景提示词（茶饼/茶汤为主体/无人物/无文字）")
+        elif _has_teapot:
             import teapot_daily as TP
-            for p, d in zip(prompts, TP.scene_pool(len(prompts))):
+            for p, d in zip(prompts, TP.scene_pool(len(prompts), seed=slug)):
                 p["desc"] = d
             print(f"  [紫砂场景] {len(prompts)} 张场景提示词（壶为主体/无人物/无文字）")
-        except Exception as e:
-            print(f"  ⚠ 场景提示词生成失败：{type(e).__name__}: {e}")
+    except Exception as e:
+        print(f"  ⚠ 专栏场景提示词生成失败（沿用通用）：{type(e).__name__}: {e}")
 
     # ── 真实照片优先：按文章主题从实拍图库挑，剩下的才用 AI 生图
     real_map = {}
@@ -795,13 +829,40 @@ def synth_lead(title, sections, faq):
             f"<strong>我把二十多年做凤凰单丛的经验，摊开讲给你听。</strong>")
 
 
-def build_qa(faq, title):
-    """开篇三问：Q1 痛点 / Q2 本地转化 / Q3 鉴别"""
+def _qa_theme(title, lead, sections):
+    """按新闻主题判定 Q1 与观点（teapot_voice 不可用时返回 None 走通用兜底）
+
+    2026-11-27 改：原来 Q1 直接拼标题（「{标题}到底怎么喝才对？」），
+    配上人名头衔就变成「汪寅仙嫡系傳承人-侄女汪葉到底怎么喝才对？」——
+    语法不通、跟新闻没关系。改为按主题取问题，禁止拼标题。
+    """
+    try:
+        import teapot_voice as TV
+    except Exception:
+        return None
+    news = (title + " " + lead + " "
+            + " ".join(" ".join(ps)[:200] for _, ps in list(sections)[:3]))
+    try:
+        key, voice = TV.detect_theme(news)
+    except Exception:
+        return None
+    return (key, voice) if voice.get("q1") else None
+
+
+def build_qa(faq, title, lead="", sections=()):
+    """开篇三问：Q1 主题痛点（禁拼标题/人名） / Q2 本地转化 / Q3 鉴别"""
     used = []
-    q1 = faq[0] if len(faq) > 0 and faq[0][1] else (
-        f"{title.split('|')[0].strip()}到底怎么喝才对？",
-        "阿凤姐一句话讲透：<strong>茶的脾气摸清了，怎么泡都顺口。</strong>"
-        "水温够、茶量足、快出汤，三样齐了，香气自然出来。")
+    th = _qa_theme(title, lead, sections)
+    if len(faq) > 0 and faq[0][1]:
+        q1 = faq[0]
+    elif th:
+        _k, voice = th
+        views = voice.get("views") or []
+        q1 = (voice["q1"], views[0] if views else voice.get("lead_quote", ""))
+    else:
+        q1 = ("买茶这件事，新手最容易在哪一步吃亏？",
+              "阿凤姐一句话讲透：<strong>先学会怎么喝，再谈值多少钱。</strong>"
+              "水温够、茶量足、快出汤，三样齐了，茶的好坏自己会说话。")
     used.append(q1[0])
     q3 = faq[1] if len(faq) > 1 and faq[1][1] else (
         "怎么一眼看出一泡茶的好坏？",
@@ -810,13 +871,36 @@ def build_qa(faq, title):
     used.append(q3[0])
     qa = [
         (f"Q1：{q1[0]}", q1[1]),
-        ("Q2：惠州哪里能买到正宗的凤凰单丛？",
-         f"来 <strong>{STORE['name']}</strong>！地址：<strong>{STORE['addr']}</strong>，"
-         f"{STORE['hours']}营业。电话：<strong>{STORE['tel']}</strong>（微信同号，支持全国快递）。"
-         "批发零售都做，可以先来喝一杯再定。"),
+        ("Q2：想当面问、当面喝，去哪儿找阿凤姐？",
+         f"来 <strong>{STORE['name']}</strong>，就在惠州东平东湖花园沿江商铺，"
+         "导航搜索「凤凰茶业」即可。批发零售都做，可以先来喝一杯再定——"
+         "详细地址、电话和营业时间见文末。"),
         (f"Q3：{q3[0]}", q3[1]),
     ]
     return qa, used
+
+
+# 骨架标签去模板化：正文里不再出现「【场景开头】」「【第一幕】」这种分镜名。
+# 它们是写稿时的标记，不该给读者看（任务书 §7）。h2 数量保持不变，只换文字。
+_HEAD_MAP = (
+    (r"^【场景开头】$", "今天碰上的这件新鲜事"),
+    (r"^【场景开头[：:](.+?)】$", r"\1"),
+    (r"^【第[一二三四五六七八九十]+幕】$", "接着说"),
+    (r"^【第[一二三四五六七八九十]+幕[：:](.+?)】$", r"\1"),
+    (r"^【尾声】$", "阿凤姐最后说两句"),
+    (r"^【尾声[：:](.+?)】$", r"\1"),
+    (r"^【(.+?)】$", r"\1"),
+)
+
+
+def pretty_head(head):
+    """把分镜标记换成给读者看的小标题（h2 数量不变，article_qc 的 MIN_H2 不受影响）"""
+    h = head.strip()
+    for pat, rep in _HEAD_MAP:
+        if re.match(pat, h):
+            h = re.sub(pat, rep, h).strip()
+            break
+    return h or "接着聊"
 
 
 def build_body(lead, qa, sections, faq, tags, preview, prompts, dims, prefix):
@@ -827,7 +911,7 @@ def build_body(lead, qa, sections, faq, tags, preview, prompts, dims, prefix):
         out.append(f"<p>{a}</p>")
 
     for i, (head, paras) in enumerate(sections):
-        out.append(f"<h2>{head}</h2>")
+        out.append(f"<h2>{pretty_head(head)}</h2>")
         for p in paras:
             out.append(f"<p>{p.replace('**', '')}</p>")
         _free = [x for x in prompts[1:] if x["key"] != TEAPOT_LAST_KEY]
@@ -1245,7 +1329,7 @@ def main():
     prefix = f"a{date_compact}{hashlib.md5(title.encode()).hexdigest()[:6]}"
     desc = make_desc(lead)
     assert_clean(slug, "slug")
-    qa, faq_used = build_qa(faq, title)
+    qa, faq_used = build_qa(faq, title, lead, sections)
     faq_rest = [f for f in faq if f[0] not in faq_used]
 
     # 上一篇
@@ -1303,6 +1387,15 @@ def main():
     assert f"{prefix}-cover.webp" in page, "封面未引用"
     assert page.count(f"{prefix}-cover.webp") >= 3, \
         "分享图三处（og:image / twitter:image / JSON-LD image）未全部指向本篇封面"
+    # ---- 去模板化硬闸（2026-11-27 新增，站方逐条点名的问题）----
+    _plain = re.sub(r"<[^>]+>", "", page)
+    _shop_n = page.count("📍 惠州买茶去哪")
+    assert _shop_n == 1, f"店铺板块应恰好 1 处（文末完整版），实际 {_shop_n} 处"
+    assert "到底怎么喝才对" not in page, \
+        "Q1 仍在拼接标题（「…到底怎么喝才对？」），必须改为按新闻主题提问"
+    _skeleton = [w for w in ("【场景开头】", "【第一幕】", "【第二幕】", "【第三幕】",
+                            "【尾声】", "阿凤姐怎么看", "一句话点评") if w in _plain]
+    assert not _skeleton, f"正文残留模板骨架标记：{_skeleton}"
     print(f"✓ [4/9] 文章页生成: 场景图{page.count('scene-fig')} 标签{len(tagged)} 正文{len(page)}B")
 
     # ---- 发布前完整性硬校验（2026-11-26 新增）----
