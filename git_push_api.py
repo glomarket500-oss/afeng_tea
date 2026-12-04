@@ -129,10 +129,25 @@ def push_via_api(repo, branch="main", log=print):
 
     # 2) 决定 diff 基线：优先镜像记录，其次"远程是本地祖先"
     mirror = _load_mirror(repo)
-    if mirror.get("remote") == remote and mirror.get("local"):
+    others = set()   # 镜像记录之后，别人在远程推入/改动的文件
+    if mirror.get("local") and _is_ancestor(repo, mirror["local"], local):
         base = mirror["local"]
-        if not _is_ancestor(repo, base, local):
-            raise RuntimeError(f"镜像基线 {base[:7]} 不是本地 HEAD 的祖先，历史被改写，拒绝推送")
+        mb = mirror.get("remote")
+        if mb and mb != remote:
+            # 远程在镜像之后又前进了：同一 main 还被短视频项目共用（video.html、
+            # assets/video-covers/*）。他们的改动由 base_tree 原样保留，只要与本次
+            # 要推的文件不重叠，就叠得上去——以前要求 mb == remote，别人一推就永远
+            # 不相等，于是每日发布必被这道闸拦下。
+            cmp_ = _api(f"/repos/{owner}/{name}/compare/{mb}...{remote}", tok=tok)
+            st = cmp_.get("status")
+            if st not in ("ahead", "identical"):
+                raise RuntimeError(
+                    f"远程 {remote[:7]} 与镜像记录 {mb[:7]} 无法连接（status={st}，"
+                    f"可能被 force push），拒绝自动推送")
+            for f in (cmp_.get("files") or []):
+                if f.get("filename"):
+                    others.add(f["filename"])
+            log(f"  ↳ 远程在镜像之后另有 {len(others)} 个文件被他人改动（原样保留，不覆盖）")
         log(f"  ↳ 用镜像基线 {base[:7]} 计算差异")
     elif _is_ancestor(repo, remote, local):
         base = remote
@@ -143,6 +158,19 @@ def push_via_api(repo, branch="main", log=print):
 
     diff = _git(repo, "-c", "core.quotepath=false",
                 "diff", "--name-status", base, local).strip().splitlines()
+
+    # 同一个文件两边都动过 → 真冲突，必须人工看（其余情况都能安全合并）
+    if others and diff:
+        mine = set()
+        for line in diff:
+            parts = line.split("\t")
+            if len(parts) >= 2:
+                mine.add(parts[-1])
+        clash = sorted(mine & others)
+        if clash:
+            raise RuntimeError(
+                f"以下 {len(clash)} 个文件本地与远程都改过，需人工处理：{clash[:5]}")
+
     if not diff:
         _save_mirror(repo, local, remote, branch)
         log("  ↳ 无内容差异，已更新镜像记录")
@@ -205,7 +233,25 @@ def push_via_api(repo, branch="main", log=print):
         raise RuntimeError(f"API 推送后复核失败：远程 {verify[:7]} ≠ 新提交 {commit['sha'][:7]}")
     new_tree = _api(f"/repos/{owner}/{name}/git/commits/{verify}", tok=tok)["tree"]["sha"]
     if new_tree != local_tree:
-        raise RuntimeError(f"API 推送后 tree 不一致：远程 {new_tree[:7]} ≠ 本地 {local_tree[:7]}")
+        # 远程 main 还被短视频项目共用（video.html、assets/video-covers/*）：
+        # 他们推的文件会由 base_tree 原样保留，于是远程 tree 比本地多出文件。
+        # 这不是失败——只要本地的每个文件都已上传且内容一致，本次发布就是完整的。
+        rtree = _api(f"/repos/{owner}/{name}/git/trees/{new_tree}?recursive=1", tok=tok)
+        rfiles = {it["path"]: it["sha"] for it in rtree.get("tree", []) if it["type"] == "blob"}
+        lout = _git(repo, "-c", "core.quotepath=false", "ls-tree", "-r", local) or ""
+        lfiles = {}
+        for line in lout.splitlines():
+            if "\t" in line:
+                meta, path = line.split("\t", 1)
+                lfiles[path] = meta.split()[2]
+        lost = [p for p, sh in lfiles.items() if rfiles.get(p) != sh]
+        if lost:
+            raise RuntimeError(
+                "API 推送后本地文件未落到远程：%d 个，例如 %s" % (len(lost), lost[:3]))
+        log("  ✓ API 推送成功：%s（远程另有 %d 个外部文件已原样保留，本地 %d 个文件全部就位）"
+            % (commit["sha"][:7], len(rfiles) - len(lfiles), len(lfiles)))
+        _save_mirror(repo, local, verify, branch)
+        return commit["sha"]
 
     _save_mirror(repo, local, verify, branch)
     log(f"  ✓ API 推送成功：{commit['sha'][:7]}（远程 tree 与本地一致，已复核）")
