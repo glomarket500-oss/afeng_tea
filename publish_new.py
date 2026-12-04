@@ -1272,7 +1272,7 @@ def commit_push(meta, pushed=True):
     raise RuntimeError("push 失败（git push 与 API 均不可用，本地 commit 已保留，可稍后重试）")
 
 
-def verify_online(meta, wait=45):
+def verify_online(meta, wait=45, need_q1=True):
     import urllib.parse as _up
     url = f"{SITE}/articles/{_up.quote(meta['slug'])}.html"
     print(f"  等待部署 {wait}s …")
@@ -1285,7 +1285,8 @@ def verify_online(meta, wait=45):
             checks = {
                 "标题": f"<h1>🍵 {_html.escape(meta['title'])}</h1>" in html,
                 "lead导语": 'class="lead"' in html,
-                "开篇Q1": "Q1：" in html,
+                # 约 1/4 文章（seed%4==3）设计上不设问答块，此时不该检查 Q1
+                **({"开篇Q1": "Q1：" in html} if need_q1 else {}),
                 "Q2本地转化": STORE["addr"] in html and STORE["tel"] in html,
                 "GEO板块": "惠州买茶去哪" in html,
                 "话题标签": "xhs-tags" in html,
@@ -1424,7 +1425,19 @@ def main():
     # 4 page
     page = build_page(meta, lead, qa, sections, faq_rest, tagged, preview, prompts, dims)
     assert_clean(page, "文章页")
-    assert 'class="lead"' in page and "Q1：" in page and "惠州买茶去哪" in page, "模块缺失"
+    # 2026-12-05 修：build_body 设计上约 1/4 的文章（seed%4==3）故意不设问答块，
+    # 此时 Q1 的答案直接融进正文开头，正文不会出现 "Q1：" 字样。
+    # 原来这条断言一刀切要求 Q1 存在，会把这类稿子误判成「模块缺失」而拒发
+    # （12-05 普洱点评正是这样在 8 张图全部生成后被拦掉）。断言必须跟上设计。
+    _need_q1 = bool(qa) and (_variety_seed(lead or "") % 4 != 3)
+    _miss = []
+    if 'class="lead"' not in page:
+        _miss.append("lead导语")
+    if _need_q1 and "Q1：" not in page:
+        _miss.append("开篇Q1")
+    if "惠州买茶去哪" not in page:
+        _miss.append("店铺/GEO关键词")
+    assert not _miss, f"模块缺失：{_miss}"
     assert page.count("scene-fig") >= 3, "场景图不足"
     assert 'class="article-tags"' in page, "article-tags 缺失"
     assert page.count('class="article-tags"') == 1, \
@@ -1436,7 +1449,11 @@ def main():
     # ---- 去模板化硬闸（2026-11-27 新增，站方逐条点名的问题）----
     _plain = re.sub(r"<[^>]+>", "", page)
     _shop_n = page.count("📍 惠州买茶去哪")
-    assert _shop_n == 1, f"店铺板块应恰好 1 处（文末完整版），实际 {_shop_n} 处"
+    # 2026-12-05 修：store_head 已接入句式池（AV.vary），标题文字会轮换，
+    # 硬匹配「📍 惠州买茶去哪」在换到别的说法时会得 0 而误杀。
+    # 真正要守的是「不重复堆砌 + 文末店铺信息齐全」。
+    assert _shop_n <= 1, f"店铺板块重复 {_shop_n} 处（应至多 1 处，只在文末出现）"
+    assert STORE["addr"] in page and STORE["tel"] in page, "文末店铺信息（地址/电话）缺失"
     assert "到底怎么喝才对" not in page, \
         "Q1 仍在拼接标题（「…到底怎么喝才对？」），必须改为按新闻主题提问"
     _skeleton = [w for w in ("【场景开头】", "【第一幕】", "【第二幕】", "【第三幕】",
@@ -1482,7 +1499,7 @@ def main():
 
     # 9
     if not no_push:
-        verify_online(meta)
+        verify_online(meta, need_q1=bool(qa) and (_variety_seed(lead or "") % 4 != 3))
 
     # 标记已发布（供选稿器 next_draft.py 跳过）
     try:
