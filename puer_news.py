@@ -36,14 +36,26 @@ BAN_BODY = r"(卖家|￥|促销|包邮|已售|销量|优惠券|下单)"
 
 
 def _keys():
+    """只取单 key 变量：TAVILY_API_KEY / TAVILY_API_KEY_2 …
+
+    2026-12-04 实测坑：原来用 startswith("TAVILY_API_KEY")，会把列表型变量
+    TAVILY_API_KEYS（逗号分隔的一串）也当成一个 key 拿去请求 → HTTP 401，
+    每次第一组查询都白撞一次。现在按变量名精确匹配，列表型的拆开单独追加。
+    """
     out = []
     try:
         for line in ENV.read_text(encoding="utf-8", errors="replace").splitlines():
             line = line.strip()
-            if line.startswith("TAVILY_API_KEY") and "=" in line:
-                v = line.split("=", 1)[1].strip().strip('"').strip("'")
+            m = re.match(r"^(TAVILY_API_KEY(?:_\d+)?)\s*=\s*(.*)$", line)
+            if m:
+                v = m.group(2).strip().strip('"').strip("'")
                 if v and v not in out:
                     out.append(v)
+            elif line.startswith("TAVILY_API_KEYS") and "=" in line:
+                blob = line.split("=", 1)[1].strip().strip('"').strip("'")
+                for v in re.split(r"[,，\s]+", blob):
+                    if v and len(v) > 12 and v not in out:
+                        out.append(v)
     except Exception:
         pass
     return out
@@ -103,7 +115,7 @@ def fetch(save=True, days=1, max_age=0):
     for q in QUERIES:
         res = None
         alt = list(keys[tried % len(keys):] + keys[:tried % len(keys)])
-        for key in alt[:2]:                      # 401/超时就换下一个 key
+        for key in alt[:3]:                      # 401/超时就换下一个 key
             try:
                 res = _search(key, q, days=days)
                 break

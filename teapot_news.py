@@ -31,14 +31,28 @@ QUERIES = [
 
 
 def _keys():
+    """只取单 key 变量：TAVILY_API_KEY / TAVILY_API_KEY_2 …
+
+    2026-12-05 实测坑（与 puer_news.py 同源）：原来用 startswith("TAVILY_API_KEY")，
+    会把列表型变量 TAVILY_API_KEYS（逗号分隔的一串）也当成一个 key 拿去请求
+    → HTTP 401（12-05 04:40 报告里那条「搜索失败 换 key 重试：401」
+    就是这么来的），每次第一组查询都白撞一次。改为变量名精确匹配，
+    列表型的拆开单独入池；太短的值（空 key/占位）直接丢掉。
+    """
     out = []
     try:
         for line in ENV.read_text(encoding="utf-8", errors="replace").splitlines():
             line = line.strip()
-            if line.startswith("TAVILY_API_KEY") and "=" in line:
-                v = line.split("=", 1)[1].strip().strip('"').strip("'")
-                if v and v not in out:
+            m = re.match(r"^(TAVILY_API_KEY(?:_\d+)?)\s*=\s*(.*)$", line)
+            if m:
+                v = m.group(2).strip().strip('"').strip("'")
+                if v and len(v) > 12 and v not in out:
                     out.append(v)
+            elif line.startswith("TAVILY_API_KEYS") and "=" in line:
+                blob = line.split("=", 1)[1].strip().strip('"').strip("'")
+                for v in re.split(r"[,，\s]+", blob):
+                    if v and len(v) > 12 and v not in out:
+                        out.append(v)
     except Exception:
         pass
     return out
@@ -92,7 +106,7 @@ def fetch(save=True):
     for q in QUERIES:
         res = None
         alt = list(keys[tried % len(keys):] + keys[:tried % len(keys)])
-        for key in alt[:2]:                      # 遇到 401/超时换下一个 key
+        for key in alt[:3]:                      # 遇到 401/超时换下一个 key（坏 key 别白丢机会）
             try:
                 res = _search(key, q)
                 break
@@ -111,10 +125,17 @@ def fetch(save=True):
                 continue
             if not any(k in title for k in ("紫砂", "宜兴", "陶都", "泥料", "壶")):
                 continue
-            if re.search(r"(排行榜|京东|淘宝|天猫|1688|拼多多|旗舰店|优惠|券后|秒杀|包邮|卖家|促销|已售)", title):
+            if re.search(r"(排行榜|京东|淘宝|天猫|1688|拼多多|旗舰店|优惠|券后|秒杀|包邮|卖家|促销|已售"
+                         r"|on Instagram|on Facebook|on Twitter|on YouTube|on Threads"
+                         r"|#當上|#很多人|#|崩盘了，你这么看|你怎么看|怎么办？$)", title):
                 continue
-            # 电商/导购站整站排除（它们的"新闻"其实是商品列表）
-            if re.search(r"(taobao|tmall|jd\.com|1688|pinduoduo|suning|zhe800|smzdm|xiaohongshu)", url):
+            # 电商/导购/社媒整站排除（它们的"新闻"其实是商品列表或博文）
+            # 2026-12-05 补：原先只挡电商，漏了社媒 —— 12-05 那期就是拿一条
+            # Instagram 帖当素材写成文的（「#當上國家級傳承人，一年補助竟然只有兩三萬」），
+            # 聊资可以是真的，但它不是新闻源，不能进「点评新闻」栏目。
+            if re.search(r"(taobao|tmall|jd\.com|1688|pinduoduo|suning|zhe800|smzdm|xiaohongshu"
+                         r"|instagram|facebook|twitter|x\.com|weibo|douyin|kuaishou|youtube"
+                         r"|tiktok|threads|zhihu\.com|baijiahao\.baidu\.com|toutiao\.com)", url):
                 continue
             body_txt = re.sub(r"\s+", " ", (r.get("content") or ""))
             if re.search(r"(卖家|￥|促销|包邮|已售|销量|优惠券|下单)", body_txt[:200]):

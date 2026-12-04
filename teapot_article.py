@@ -97,14 +97,46 @@ def pick_topics(n=2):
     return picked
 
 
+# 真新闻的动词/事件特征：出现这些词，说明是"发生了一件事"，不是软文
+NEWSY_HIT = ("开幕", "举行", "举办", "发布", "出台", "公布", "查处", "通报", "启动",
+             "签约", "条例", "标准", "入选", "展览", "拍卖", "论坛", "峰会", "大会",
+             "协会", "政府", "监管", "计划", "方案", "规定", "宣布", "获批", "试点")
+NEWSY_BOOST = ("博览会", "交易会", "展览", "大会", "论坛", "峰会", "新政", "条例",
+               "标准", "抽查", "通报", "馆藏", "考古", "非遗", "传承人")
+
+
+def _news_rank(it):
+    """给候选新闻打分：真新闻 > 问答体 > 宣传/软文。
+
+    2026-12-05 修的坑：原来用「挑摘要最长的那条」，结果社媒帖和软文的
+    文字量天然最大，12-05 那期就挑了一条 Instagram 文案（摘要 400 字满格）
+    而把真正的新华/地方新闻（「宜兴下月在深圳举行陶艺展览」）挤掉。
+    长度只能证明"有正文可写"，不能证明"是新闻"——所以长度降级为同分时的
+    次级排序，主排序看事件特征，问答体倒扣。
+    """
+    t = it.get("title") or ""
+    score = 0
+    if any(k in t for k in NEWSY_HIT):
+        score += 3
+    if any(k in t for k in NEWSY_BOOST):
+        score += 2
+    if t.startswith("【") or "小课堂" in t or "科普" in t:
+        score -= 1          # 宣传栏目稿，事实可用但新闻性弱
+    if t.rstrip().endswith(("？", "?")) or "你怎么看" in t or "你这么看" in t:
+        score -= 2          # 问答/知乎体，不是新闻事件
+    fresh = it.get("date") or ""
+    body = min(len(it.get("snippet") or ""), 200)   # 封顶，别让长文通吃
+    return (score, fresh, body)
+
+
 def get_news():
     """先试当天抓取，再退回知识库综合新闻；都没有返回 None（绝不编）"""
     try:
         import teapot_news
         items = teapot_news.fetch(save=True)
         if items:
-            # 挑摘要最长的那条（说明抓到了正文，不是只有标题）
-            return max(items, key=lambda x: len(x.get("snippet") or ""))
+            # 按"像不像新闻"排序，而不是按文字长短
+            return max(items, key=_news_rank)
     except Exception as e:
         print(f"  ⚠ 紫砂新闻抓取失败：{type(e).__name__}: {str(e)[:80]}")
     n = TP.latest_news(200)
