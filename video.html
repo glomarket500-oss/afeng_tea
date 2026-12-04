@@ -156,6 +156,63 @@ footer a{color:#a8d5a2}
   max-width:100%!important;max-height:560px!important;object-fit:contain!important;margin:0 auto!important;z-index:auto!important}
 @media(max-width:768px){.video-card.portrait .video-thumb{max-height:460px!important}
   .video-card.portrait .video-thumb video{max-height:460px!important}}
+
+/* ===== 2026-12-04 統一短片卡片尺寸（所有卡片同寬同高，影片完整顯示不裁切） ===== */
+.video-grid { align-items: stretch !important; }
+.video-card { display: flex !important; flex-direction: column !important; height: 100% !important; }
+
+.video-card .video-thumb,
+.video-card.portrait .video-thumb {
+  position: relative !important;
+  display: block !important;
+  width: 100% !important;
+  height: auto !important;
+  max-height: none !important;
+  min-height: 0 !important;
+  aspect-ratio: 9 / 16 !important;
+  background: #0d0d0d !important;
+  overflow: hidden !important;
+  flex: 0 0 auto !important;
+}
+.video-card .video-thumb video,
+.video-card.portrait .video-thumb video,
+.video-card .video-thumb img,
+.video-card.portrait .video-thumb img {
+  position: absolute !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  max-height: none !important;
+  margin: 0 !important;
+  object-fit: contain !important;
+  display: block !important;
+  z-index: 2 !important;
+}
+.video-card.portrait .video-thumb img { display: none !important; }
+.video-card .video-thumb .duration,
+.video-card.portrait .video-thumb .duration { z-index: 3 !important; }
+
+.video-card h3 {
+  display: -webkit-box !important;
+  -webkit-line-clamp: 2 !important;
+  -webkit-box-orient: vertical !important;
+  overflow: hidden !important;
+  min-height: 2.9em !important;
+  margin: 14px 14px 8px !important;
+}
+.video-card p {
+  display: -webkit-box !important;
+  -webkit-line-clamp: 2 !important;
+  -webkit-box-orient: vertical !important;
+  overflow: hidden !important;
+  min-height: 3.2em !important;
+  margin: 0 14px 12px !important;
+}
+.video-card .video-stats { margin-top: auto !important; }
 </style>
 </head>
 <body>
