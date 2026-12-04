@@ -1,9 +1,18 @@
-# 临时脚本与状态文件（不进仓库）
-_.*.py
+# 临时调试脚本（下划线开头）
+_*.py
+_*.log
+_*_run*.log
+
+# 审计/调试报告
+audit_report*.json
+audit_report*.md
+audit_run*.log
+
+# 预览与草稿
 _preview_*.html
-_dump.txt
-_pub_run*.log
-.png
-__pycache__/
 .published_drafts.json
-_png/
+_dump.txt
+
+# 生成的图片缓存
+.png/
+__pycache__/

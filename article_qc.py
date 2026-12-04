@@ -25,10 +25,12 @@ import html as _html
 from pathlib import Path
 
 # ---- 阈值（可按站方要求调整）----
-# 正文下限 1300：任务书骨架 A（故事型）1200-2000 字、骨架 D（新闻点评）1500-2500 字，
-# 取 1300 兼容故事型短篇；残缺文（966/779/665 字）仍会被拦下。
-MIN_BODY_CHARS = 1300     # 正文可见字数下限
-MIN_H2 = 8                # 章节数下限（完整骨架 9 节，故事型 8 节）
+# 2026-12-04 适配新方案：正文改由 article_writer（LLM 按当天素材写）生成，
+#   约束是「正文(lead+sections) 650–1600 字 / 小节 ≥5 / FAQ ≥3」。
+#   发布后可见正文 = 正文 + FAQ + 店铺块，约 1000–1900 字；h2 = 小节(5-7)+问答(0-1)+店铺(1)。
+#   故下限取 950 字 / 6 个 h2，仍能拦住历史上的残缺稿（887/700/587 字、3–4 节）。
+MIN_BODY_CHARS = 950     # 正文可见字数下限
+MIN_H2 = 6                # 章节数下限（LLM 写稿 5–7 节 + 问答 + 店铺块）
 # 非法字符（标题/面包屑可见文本中不允许）
 # 依据任务书 §4.1：禁 #「」『』、emoji、URL、hashtag。
 # 注意：中文弯引号 “”‘’ 是正常标点（新闻标题常见），不得误判为非法。
@@ -127,6 +129,23 @@ def check_article_html(page: str, imgs_dir: Path = None,
         # 正文末尾的 xhs-tags 是可见文本的一部分
         if 'class="xhs-tags"' not in page:
             issues.append("缺少页脚 hashtag 行（xhs-tags）")
+
+    # ---------- G. 反模板硬闸（2026-12-04 站方要求）----------
+    # 「一眼模板 = 低质内容」，Google 会判低质，必须拦在发布前。
+    # 注意：AT.check 需要干净标题（去 🍵、去「| 阿凤姐的故事」后缀），
+    #       否则会把发布模板的装饰当成违规。
+    try:
+        import anti_template as AT
+        clean_title = _norm(title) if title else ""
+        heads = [re.sub(r"<[^>]+>", "", h).strip()
+                 for h in re.findall(r"<h2[^>]*>([\s\S]*?)</h2>", page)]
+        ok, reasons = AT.check(clean_title, heads)
+        if not ok:
+            issues.append("模板痕迹过重：" + "；".join(reasons))
+    except ImportError:
+        pass                      # 模块缺失不阻断（老环境）
+    except Exception as e:
+        issues.append(f"反模板校验异常：{type(e).__name__}")
 
     return issues
 

@@ -32,10 +32,21 @@ import urllib.error
 from pathlib import Path
 from datetime import datetime
 
+# 去模板化：骨架池 + 句式变异池（2026-12-04 站方要求）
+try:
+    import article_variety as AV
+except Exception:                                   # 模块缺失时退回旧行为
+    AV = None
+
 REPO      = Path(r"C:\afeng_tea")
 TEMPLATE  = REPO / "articles" / "laocha.html"
 SITE      = "https://feng-tea.com"
 HERMES    = Path(r"C:\Users\Administrator\AppData\Local\hermes")
+
+
+def _variety_seed(text: str) -> int:
+    """由文本得到稳定随机种子（同一篇稳定、不同篇不同）。"""
+    return int(hashlib.md5((text or "").encode("utf-8")).hexdigest()[:8], 16)
 
 # 站点固定信息（规范书 §2.3）
 STORE = {
@@ -811,7 +822,12 @@ def make_slug(title, date_compact):
 
 
 def synth_lead(title, sections, faq):
-    """草稿缺「📌 开篇回答」时，从正文与 FAQ 合成 100-200 字导语"""
+    """草稿缺「📌 开篇回答」时，从正文与 FAQ 合成 100-200 字导语
+
+    2026-12-04 去模板化：原来固定用「这是我在店里被问得最多的一件事」+
+    「我把二十多年做凤凰单丛的经验，摊开讲给你听」两句，28 篇里重复 11 次，
+    一眼机器味。改为从 article_variety 句式池按日期取变体。
+    """
     head = title.split("|")[0].strip()
     core = ""
     for h, ps in sections:
@@ -825,8 +841,11 @@ def synth_lead(title, sections, faq):
         key = faq[0][1].split("。")[0][:60]
     if key:
         return f"{head}，很多茶友都问过这个。{core}　<strong>{key}。</strong>"
-    return (f"{head}——这是我在店里被问得最多的一件事。{core}　"
-            f"<strong>我把二十多年做凤凰单丛的经验，摊开讲给你听。</strong>")
+    # 句式池变体（按标题哈希取，保证同一篇稳定、不同篇不同）
+    seed = _variety_seed(title)
+    hook = AV.vary("lead_hook", seed)
+    cred = AV.vary("lead_cred", seed + 1)
+    return f"{head}——{hook}。{core}　<strong>{cred}。</strong>"
 
 
 def _qa_theme(title, lead, sections):
@@ -882,6 +901,7 @@ def build_qa(faq, title, lead="", sections=()):
 
 # 骨架标签去模板化：正文里不再出现「【场景开头】」「【第一幕】」这种分镜名。
 # 它们是写稿时的标记，不该给读者看（任务书 §7）。h2 数量保持不变，只换文字。
+# 2026-12-04：替换词也进句式池，避免 17/28 篇都是「今天碰上的这件新鲜事」。
 _HEAD_MAP = (
     (r"^【场景开头】$", "今天碰上的这件新鲜事"),
     (r"^【场景开头[：:](.+?)】$", r"\1"),
@@ -892,10 +912,23 @@ _HEAD_MAP = (
     (r"^【(.+?)】$", r"\1"),
 )
 
+# 分镜名 → 句式池 key（按文章种子取变体）
+_HEAD_VARIETY = {
+    "【场景开头】": "scene_head",
+    "【尾声】": "ending_head",
+}
 
-def pretty_head(head):
-    """把分镜标记换成给读者看的小标题（h2 数量不变，article_qc 的 MIN_H2 不受影响）"""
+
+def pretty_head(head, seed=0):
+    """把分镜标记换成给读者看的小标题（h2 数量不变，article_qc 的 MIN_H2 不受影响）
+
+    seed>0 且命中「场景开头/尾声」时从句式池取变体，避免全站同名。
+    """
     h = head.strip()
+    if AV and seed:
+        for marker, key in _HEAD_VARIETY.items():
+            if h == marker:
+                return AV.vary(key, seed)
     for pat, rep in _HEAD_MAP:
         if re.match(pat, h):
             h = re.sub(pat, rep, h).strip()
@@ -904,14 +937,25 @@ def pretty_head(head):
 
 
 def build_body(lead, qa, sections, faq, tags, preview, prompts, dims, prefix):
+    seed = _variety_seed(lead or "")
     out = [f'<p class="lead" style="font-size:1.06em;color:#4a7023;font-weight:600;line-height:1.95">{lead}</p>']
-    out.append('<h2>🌿 开篇问答</h2>')
-    for q, a in qa:
-        out.append(f"<p><strong>{q}</strong></p>")
-        out.append(f"<p>{a}</p>")
+
+    # 开篇问答标题：原本固定「🌿 开篇问答」（26/28 篇重复），改句式池变体
+    qa_head = AV.vary("qa_head", seed) if AV else "🌿 开篇问答"
+    # 约 1/4 的文章不设问答块（避免每篇都以问答开头）
+    with_qa = bool(qa) and (seed % 4 != 3)
+    if with_qa:
+        out.append(f"<h2>{qa_head}</h2>")
+        for q, a in qa:
+            out.append(f"<p><strong>{q}</strong></p>")
+            out.append(f"<p>{a}</p>")
+    elif qa:
+        # 不用问答块时，把 Q1 的答案融进正文开头，不留固定结构
+        q0, a0 = qa[0]
+        out.append(f"<p>{a0}</p>")
 
     for i, (head, paras) in enumerate(sections):
-        out.append(f"<h2>{pretty_head(head)}</h2>")
+        out.append(f"<h2>{pretty_head(head, seed + i)}</h2>")
         for p in paras:
             out.append(f"<p>{p.replace('**', '')}</p>")
         _free = [x for x in prompts[1:] if x["key"] != TEAPOT_LAST_KEY]
@@ -937,7 +981,9 @@ def build_body(lead, qa, sections, faq, tags, preview, prompts, dims, prefix):
         out.append(f'<p style="color:#8a7f70;font-size:.94em;font-style:italic;'
                    f'border-top:1px dashed #e2d9cb;padding-top:12px">🔖 下回预告：{preview}</p>')
 
-    out.append("<h2>📍 惠州买茶去哪？阿凤姐茶叶店欢迎你</h2>")
+    # CTA 尾注标题：原本固定「📍 惠州买茶去哪？...」（30 次重复），改句式池变体
+    store_head = AV.vary("store_head", seed + 2) if AV else "📍 惠州买茶去哪？阿凤姐茶叶店欢迎你"
+    out.append(f"<h2>{store_head}</h2>")
     out.append(
         f"<p>🏪 <strong>店铺</strong>：{STORE['name']}<br>\n"
         f"📍 <strong>地址</strong>：{STORE['addr']}<br>\n"

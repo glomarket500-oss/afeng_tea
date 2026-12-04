@@ -24,11 +24,16 @@ import re
 import subprocess
 import sys
 import time
+import hashlib
 from datetime import datetime
 from pathlib import Path
 
 REPO = Path(r"C:\afeng_tea")
 sys.path.insert(0, str(REPO))
+try:
+    import article_variety as AV          # 去模板化：骨架池 + 句式变异池
+except Exception:
+    AV = None
 KB = Path(r"C:\Users\Administrator\Desktop\MianAI知识库\MianAI知识库\vault\茶叶知识库")
 DRAFTS = KB.parent / "资料库" / "素材材料" / "茶叶素材"
 STATE = Path(r"C:\afeng_tea\.puer_article_state.json")
@@ -129,10 +134,40 @@ def pick_topics(n=2):
 
 
 OVERRIDE = Path(r"C:\afeng_tea\cache\puer_news_override.json")
+# 用过的新闻不许重复用（2026-12-04 站方要求：当天没新闻可退到 7 天内，但同一件事不许写两遍）
+USED = Path(r"C:\afeng_tea\cache\puer_used_news.json")
+NEWS_WINDOW_DAYS = 7          # 当天没有合格新闻时，允许回看 7 天内
+
+
+def _used():
+    try:
+        if USED.exists():
+            d = json.loads(USED.read_text(encoding="utf-8"))
+            return d if isinstance(d, list) else []
+    except Exception:
+        pass
+    return []
+
+
+def _used_urls():
+    return {x.get("url") for x in _used() if x.get("url")}
+
+
+def _mark_used(news):
+    items = _used()
+    url = news.get("url") or ""
+    if not url or url in _used_urls():
+        return
+    items.append({"url": url, "title": (news.get("title") or "")[:120],
+                  "date": news.get("date") or "",
+                  "used_at": datetime.now().strftime("%Y-%m-%d %H:%M")})
+    USED.parent.mkdir(parents=True, exist_ok=True)
+    USED.write_text(json.dumps(items[-400:], ensure_ascii=False, indent=1), encoding="utf-8")
 
 
 def _override_news():
-    """03:00 那个任务用联网搜索找到的真新闻会写在这里（当天有效）。
+    """20:30 那个 agent 任务联网找到的真新闻写在这里。
+    规则（2026-12-04 站方放宽）：当天优先；当天没有，允许 7 天内的真新闻，但必须没用过。
     只认：有链接、有日期、有正文摘要。"""
     try:
         if not OVERRIDE.exists():
@@ -145,14 +180,18 @@ def _override_news():
             return None
         if not (it.get("url") and it.get("date") and len(it.get("snippet") or "") >= 40):
             return None
-        # 必须是今天发布的新闻（站方要求用当天真实新闻）
         try:
             age = (datetime.now() - datetime.strptime(it["date"], "%Y-%m-%d")).days
-            if age < 0 or age > 0:
-                print(f"  ⚠ 搜索到的新闻是 {it['date']} 的，不是今天，弃用")
-                return None
         except Exception:
             return None
+        if age < 0 or age > NEWS_WINDOW_DAYS - 1:
+            print(f"  ⚠ 搜索到的新闻是 {it['date']} 的，超出 {NEWS_WINDOW_DAYS} 天窗口，弃用")
+            return None
+        if it["url"] in _used_urls():
+            print("  ⚠ 这条新闻以前写过，按「不重复」规矩弃用")
+            return None
+        if age > 0:
+            print(f"  　（今天没有当天新闻，按规矩退用 {age} 天前的真新闻）")
         it.setdefault("score", 3)
         return it
     except Exception:
@@ -160,21 +199,38 @@ def _override_news():
 
 
 def get_news():
-    """素材优先级：① 联网搜索写入的当日真新闻 → ② Tavily 抓取。
-    两样都没有就返回 None（宁可这条不发，也不编新闻）。"""
+    """素材优先级：
+    ① 联网搜索写入的真新闻（当天优先，7 天内次之，不许重复）
+    ② Tavily 抓取当天 → 退到 7 天内
+    全都拿不到才返回 None（宁可这条不发，也不编新闻）。"""
     ov = _override_news()
     if ov:
-        print(f"  ✓ 采用联网搜索到的普洱新闻：{ov.get('date')} {ov.get('title', '')[:40]}")
+        print(f"  ✓ 采用联网搜索到的普洱新闻：{ov.get('date')} {(ov.get('title') or '')[:40]}")
         return ov
+
     try:
         import puer_news as PN
-        # 只要今天发布的（站方要求用当天真实新闻）；没有就不发，绝不拿旧新闻冒充
-        items = PN.fetch(save=True, days=1, max_age=0)
-        real = [x for x in items if x.get("url") and len(x.get("snippet") or "") >= 60]
-        if real:
-            # 先按「像不像真新闻」，再按正文长度
+        used = _used_urls()
+
+        def _pick(items):
+            real = [x for x in items
+                    if x.get("url") and len(x.get("snippet") or "") >= 60
+                    and x["url"] not in used]
+            if not real:
+                return None
             return max(real, key=lambda x: (x.get("score", 1), len(x.get("snippet") or "")))
-        print("  今天没有『带正文的真实普洱新闻』")
+
+        # ① 当天发布
+        best = _pick(PN.fetch(save=True, days=1, max_age=0))
+        if best:
+            return best
+        print("  今天没有『带正文的真实普洱新闻』，按规矩回看 7 天内未用过的")
+        # ② 7 天内（同一件事不许写第二遍）
+        best = _pick(PN.fetch(save=False, days=NEWS_WINDOW_DAYS, max_age=NEWS_WINDOW_DAYS - 1))
+        if best:
+            print(f"  ✓ 退用 {best.get('date')} 的新闻：{(best.get('title') or '')[:40]}")
+            return best
+        print(f"  最近 {NEWS_WINDOW_DAYS} 天也没有未用过的合格普洱新闻")
     except Exception as e:
         print(f"  ⚠ 普洱新闻抓取失败：{type(e).__name__}: {str(e)[:80]}")
     return None
@@ -251,108 +307,41 @@ def _commentary(news):
 
 
 def build_draft():
+    """2026-12-04 起：正文交给 article_writer（LLM 按当天素材写）。
+
+    旧版是「固定语料池 + 固定小节句式」填空，标题天天是
+    「阿凤姐点评普洱茶新闻：＋新闻标题截 22 字」，小节天天是
+    「💬 阿凤姐的看法 / 🔍 顺带说清 / ✅ 买普洱该记住的四件事」——站方明确要求去模板化。
+    现在：有真素材才写，写出来还要过 anti_template 硬闸，过不了就拒发，绝不发模板稿。
+    """
+    import article_writer as AW
+
     now = datetime.now()
-    t1, t2 = pick_topics(2)
     news = get_news()
-    p1 = PRACTICE.get(t1[0], "上手试一次，比听人说可靠。")
-    p2 = PRACTICE.get(t2[0], "自己泡过才算数。")
+    if not news:
+        print(f"⚠ 今天与最近 {NEWS_WINDOW_DAYS} 天都没有可用且未用过的普洱真新闻，按规矩不发。")
+        return None, False, None
 
-    if news:
-        fact = _clean(news.get("snippet") or "")
-        hook_src = news.get("title") or fact
-        cand = re.sub(r"\s+", " ", hook_src.strip())
-        hook = cand if len(cand) <= 22 else cand[:22]
-        hook = re.sub(r"(更是|而且|并且|以及|不仅|因为|所以|但是|就是|的是|的|是|在|与|和|都|也|更|于)+$", "", hook)
-        if len(hook) < 4 or re.fullmatch(r"[\d\-—/年月日\.]+", hook):
-            hook = t1[0]
-        title = f"阿凤姐点评普洱茶新闻：{hook}"
-    else:
-        title = f"阿凤姐说普洱：{t1[0]}"
+    material = (f"发布日期：{news.get('date', '')}\n"
+                f"新闻标题：{news.get('title', '')}\n"
+                f"正文摘录：{_clean(news.get('snippet') or '', 400)}\n"
+                f"来源链接：{news.get('url', '')}")
+    art = AW.write("puer", material)
+    if not art:
+        return None, True, news
 
-    L = [f"# {title}", ""]
-    if news:
-        L.append(f"📌 一句话点评：{hook_src.strip()[:36]}——阿凤姐的看法照旧："
-                 f"茶是拿来喝的，年份和故事都排在汤感后面。")
-    else:
-        L.append(f"📌 一句话：{t1[1][:56]}普洱这行水不比别的茶浅，阿凤姐只认一件事——"
-                 f"喝得舒服、存得干净，才叫好茶。")
-    L.append("")
-
-    if news:
-        L.append(f"## 📰 这条新闻（{news.get('date', '')} 发布）")
-        L.append("")
-        L.append(f"**{news.get('date', '')}**" + (f" ｜ {_clean(news.get('title') or '', 80)}" if news.get("title") else ""))
-        L.append("")
-        if fact:
-            L.append(fact)
-            L.append("")
-        if news.get("url"):
-            L.append(f"来源：{news['url']}")
-            L.append("")
-
-        L.append("## 💬 阿凤姐怎么看")
-        L.append("")
-        for para in _commentary(news):
-            L.append(para)
-            L.append("")
-    else:
-        L.append("## 📰 今天没有值得转述的普洱新闻")
-        L.append("")
-        L.append("阿凤姐也不硬凑。倒是常有人拿着手机上的帖子来问：「这饼是不是老的？值不值钱？」"
-                 "她一概摇头：「隔着屏幕认年份，我没那本事。你带茶来，我们撬开泡三泡，"
-                 "汤色、叶底、回甘，好坏自己会说话。」")
-        L.append("")
-
-    L.append(f"## 🔍 顺带说清：{t1[0]}")
-    L.append("")
-    L.append(t1[1])
-    L.append("")
-    L.append(f"「{t1[2]}——这话我讲过很多遍。」阿凤姐说，{p1}")
-    L.append("")
-
-    L.append(f"## 🔍 另一个常被问的：{t2[0]}")
-    L.append("")
-    L.append(t2[1])
-    L.append("")
-    L.append(f"「很多人把它想复杂了。」她说，{p2}")
-    L.append("")
-
-    L.append("## ✅ 买普洱该记住的四件事")
-    L.append("")
-    L.append("**一、先分生熟再谈别的。** 生茶清冽有陈化空间，熟茶醇厚顺口；"
-             "胃不好的先从熟茶、老生茶入手。")
-    L.append("")
-    L.append("**二、现场撬开泡三泡。** 汤色透不透、入口顺不顺、回甘久不久、叶底活不活，"
-             "四样自己看，别只听介绍。")
-    L.append("")
-    L.append("**三、年份当参考，不当价签。** 棉纸和内飞都能后做；仓储干净、汤感厚实才是硬证据。")
-    L.append("")
-    L.append("**四、存茶先解决环境。** 避光、避潮、避异味，纸箱离地离墙，比买贵的存茶罐有用。")
-    L.append("")
-
-    L.append("## 📍 惠州买茶去哪？阿凤姐茶叶店欢迎你")
-    L.append("")
-    L.append(contact_block().replace("## 联系方式", "").strip())
-    L.append("")
-    L.append("🍵 **店里能做什么**：凤凰单丛全系列、普洱生熟茶现场撬饼试泡；"
-             "带自己的茶来，免费帮你试、帮你看仓储。")
-    L.append("")
-
-    L.append("## 标签")
-    L.append("")
-    L.append("#普洱茶 #普洱生茶 #普洱熟茶 #普洱茶知识 #撬茶 #惠州茶叶店 "
-             "#惠州买茶去哪 #潮州工夫茶 #茶饼 #阿凤姐说普洱")
-
-    text = "\n".join(L)
+    source_line = (f"📌 素材来源：{news.get('date', '')}《{(news.get('title') or '')[:60]}》"
+                   f"（{news.get('url', '')}）")
+    text = AW.to_markdown(art, source_line=source_line)
     DRAFTS.mkdir(parents=True, exist_ok=True)
-    safe = re.sub(r"[\\/:*?\"<>|]", "", title)[:30]
+    safe = re.sub(r"[\\/:*?\"<>|]", "", art["title"])[:30]
     fp = DRAFTS / f"{now:%Y-%m-%d}-{safe}.md"
     fp.write_text(text, encoding="utf-8")
     print(f"✓ 草稿：{fp.name}（{len(text)} 字）")
-    print(f"  标题：{title}")
-    print(f"  新闻：{'有（' + news.get('date', '') + '）' if news else '今天没有，转为知识点'}")
-    print(f"  知识点：{t1[0]} / {t2[0]}")
-    return fp, bool(news)
+    print(f"  标题：{art['title']}")
+    print(f"  小节：{' / '.join(h for h, _ in art['sections'])}")
+    print(f"  新闻：{news.get('date')} {(news.get('title') or '')[:40]}")
+    return fp, True, news
 
 
 def publish(fp, mode=""):

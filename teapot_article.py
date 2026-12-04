@@ -26,6 +26,10 @@ from pathlib import Path
 
 REPO = Path(r"C:\afeng_tea")
 sys.path.insert(0, str(REPO))
+try:
+    import article_variety as AV          # 去模板化：骨架池 + 句式变异池
+except Exception:
+    AV = None
 KB = Path(r"C:\Users\Administrator\Desktop\MianAI知识库\MianAI知识库\vault\茶叶知识库")
 DRAFTS = KB.parent / "资料库" / "素材材料" / "茶叶素材"
 STATE = Path(r"C:\afeng_tea\.teapot_article_state.json")
@@ -230,21 +234,68 @@ def _safe_title_part(s, n=16):
 
 
 def build_draft():
+    """2026-12-04：优先用 article_writer（LLM 按当天素材写，anti_template 硬闸），
+    失败回退旧模板（语料池 + 句式池变体）。站方要求彻底去模板化。"""
     now = datetime.now()
-    t1, t2 = pick_topics(2)
     news = get_news()
+
+    # ── 优先：LLM 写稿引擎（素材驱动的真写稿）──
+    try:
+        import article_writer as AW
+        if news and (news.get("snippet") or news.get("title")):
+            material = (f"发布日期：{news.get('date', '')}\n"
+                        f"新闻标题：{news.get('title', '')}\n"
+                        f"正文摘录：{_clean(news.get('snippet') or '', 400)}\n"
+                        f"来源链接：{news.get('url', '')}")
+            art = AW.write("teapot", material)
+            if art:
+                source_line = (f"📌 素材来源：{news.get('date', '')}"
+                               f"《{(news.get('title') or '')[:60]}》"
+                               f"（{news.get('url', '')}）")
+                text = AW.to_markdown(art, source_line=source_line)
+                DRAFTS.mkdir(parents=True, exist_ok=True)
+                safe = re.sub(r"[\\/:*?\"<>|]", "", art["title"])[:30]
+                fp = DRAFTS / f"{now:%Y-%m-%d}-{safe}.md"
+                fp.write_text(text, encoding="utf-8")
+                print(f"✓ 草稿（LLM 写稿）：{fp.name}（{len(text)} 字）")
+                print(f"  标题：{art['title']}")
+                print(f"  小节：{' / '.join(h for h, _ in art['sections'])}")
+                print(f"  新闻：{news.get('date')} {(news.get('title') or '')[:40]}")
+                return fp
+    except Exception as e:
+        print(f"⚠ LLM 写稿不可用，回退旧模板：{type(e).__name__}: {str(e)[:80]}")
+
+    # ── 回退：旧模板（语料池 + 句式池变体）──
+    t1, t2 = pick_topics(2)
     p1 = PRACTICE.get(t1[0], "上手摸一遍，比看十张照片管用。")
     p2 = PRACTICE.get(t2[0], "现场试一次，比听说可靠。")
 
+    # 标题格式池（2026-12-04 去模板化）：原本每篇都是
+    # 「阿凤姐点评紫砂新闻：XXX」，28 篇里 6 篇一字不差。
+    # 改为 4 种句式按日期轮换，保留品牌词但换表达。
+    _seed = now.toordinal()
     if news:
         fact = _clean(news.get("snippet") or news.get("title") or "")
         hook_src = news.get("title") or fact
         hook = _safe_title_part(hook_src, 16)
         if len(hook) < 4 or re.fullmatch(r"[\d\-—/年月日\.]+", hook):
             hook = _safe_title_part(t1[0], 14)
-        title = f"阿凤姐点评紫砂新闻：{hook}"
+        _title_tpl = [
+            f"阿凤姐点评紫砂新闻：{hook}",
+            f"紫砂圈这条消息，阿凤姐怎么看：{hook}",
+            f"阿凤姐说紫砂：{hook}",
+            f"{hook}，阿凤姐给茶友提个醒",
+        ]
+        title = _title_tpl[_seed % len(_title_tpl)]
     else:
-        title = f"阿凤姐说紫砂：{_safe_title_part(t1[0], 14)}"
+        _h = _safe_title_part(t1[0], 14)
+        _title_tpl = [
+            f"阿凤姐说紫砂：{_h}",
+            f"紫砂这点事，阿凤姐想跟你聊：{_h}",
+            f"阿凤姐聊紫砂：{_h}",
+            f"关于{_h}，阿凤姐的看法",
+        ]
+        title = _title_tpl[_seed % len(_title_tpl)]
 
     # 分主题点评（2026-11-26 站方反馈整改：不再用固定文案 + 拼标题）
     theme_key, voice = TV.detect_theme(news)
@@ -335,19 +386,25 @@ def build_draft():
                  "你带茶来，我们泡三泡，好坏自己会说话。」")
         L.append("")
 
-    L.append(f"## 🔍 顺带说清：{t1[0]}")
-    L.append("")
-    L.append(t1[1])
-    L.append("")
-    L.append(f"「{t1[2]}——这话我讲了二十多年。」阿凤姐说，{p1}")
-    L.append("")
+    # 知识点小标题与句式进池（2026-12-04 去模板化：
+    # 「顺带说清/另一个常被问的」+「这话我讲了二十多年/很多人把它想复杂了」
+    # 原本每篇一字不差，28 篇里重复 11 次，一眼机器味）
+    seed = now.toordinal()
+    _aside = AV.vary("aside_head", seed) if AV else "🔍 顺带说清"
+    _another = AV.vary("another_head", seed + 1) if AV else "🔍 另一个常被问的"
+    _years = AV.vary("years", seed + 2) if AV else "这话我讲了二十多年"
+    _simple = AV.vary("simpler", seed + 3) if AV else "很多人把它想复杂了"
 
-    L.append(f"## 🔍 另一个常被问的：{t2[0]}")
-    L.append("")
-    L.append(t2[1])
-    L.append("")
-    L.append(f"「很多人把它想复杂了。」她说，{p2}")
-    L.append("")
+    # 两个知识点块：顺序按日期交换（约半数天数对调，不再固定 ka→kb）
+    ka = (f"## {_aside}：{t1[0]}", t1[1], f"「{t1[2]}——{_years}。」阿凤姐说，{p1}")
+    kb = (f"## {_another}：{t2[0]}", t2[1], f"「{_simple}。」她说，{p2}")
+    for head, desc, quote in (ka, kb) if seed % 2 == 0 else (kb, ka):
+        L.append(head)
+        L.append("")
+        L.append(desc)
+        L.append("")
+        L.append(quote)
+        L.append("")
 
     # 选购建议按新闻主题换（原来固定四条，天天一样）
     _TIPS_HEAD = {
