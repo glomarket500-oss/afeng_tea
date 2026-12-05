@@ -107,6 +107,18 @@ def _api(path, method="GET", payload=None, tok=None):
     raise RuntimeError(f"{method} {path} 重试耗尽: {last}")
 
 
+# 远程 main 被短视频项目共用：这些路径由他们维护，本地副本可能长期落后于远程，
+# 不属于茶叶站发布范围。复核时若把它们算进来，每次推送都会误报
+# 「本地文件未落到远程」→ 发布脚本 raise → cron 记 failed（2026-12-06 紫砂篇即如此）。
+_EXTERNAL_PREFIXES = ("assets/video-covers/", "assets/video/")
+_EXTERNAL_FILES = ("video.html",)
+
+
+def _is_external(path):
+    """是否为短视频项目托管的文件（本站不负责其内容一致性）。"""
+    return path.startswith(_EXTERNAL_PREFIXES) or path in _EXTERNAL_FILES
+
+
 def push_via_api(repo, branch="main", log=print):
     repo = Path(repo)
     owner, name = _repo_slug(repo)
@@ -158,6 +170,12 @@ def push_via_api(repo, branch="main", log=print):
 
     diff = _git(repo, "-c", "core.quotepath=false",
                 "diff", "--name-status", base, local).strip().splitlines()
+    # 短视频项目托管的文件（video.html、assets/video-covers/*）各管各的，
+    # 本站发布不替他们推，避免互相覆盖封面
+    _ext = [ln for ln in diff if _is_external(ln.split("\t")[-1])]
+    if _ext:
+        diff = [ln for ln in diff if not _is_external(ln.split("\t")[-1])]
+        log(f"  ↳ 跳过 {len(_ext)} 个短视频项目文件（不由本站推送）")
 
     # 同一个文件两边都动过 → 真冲突，必须人工看（其余情况都能安全合并）
     if others and diff:
@@ -168,8 +186,22 @@ def push_via_api(repo, branch="main", log=print):
                 mine.add(parts[-1])
         clash = sorted(mine & others)
         if clash:
-            raise RuntimeError(
-                f"以下 {len(clash)} 个文件本地与远程都改过，需人工处理：{clash[:5]}")
+            # 基线过期会造成假冲突：上次推送其实成功了，但复核抛错导致镜像没更新，
+            # 于是「本地改过 & 远程也改过」的文件内容其实完全一致。
+            # 逐文件比 SHA，内容一致的直接放行（2026-12-06 紫砂篇就卡在这里）。
+            rtree = _api(f"/repos/{owner}/{name}/git/trees/{remote_tree}?recursive=1", tok=tok)
+            rmap = {it["path"]: it["sha"] for it in rtree.get("tree", []) if it["type"] == "blob"}
+            lout = _git(repo, "-c", "core.quotepath=false", "ls-tree", "-r", local) or ""
+            lmap = {}
+            for line in lout.splitlines():
+                if "\t" in line:
+                    meta, path = line.split("\t", 1)
+                    lmap[path] = meta.split()[2]
+            real = [p for p in clash if not _is_external(p) and rmap.get(p) != lmap.get(p)]
+            if real:
+                raise RuntimeError(
+                    f"以下 {len(real)} 个文件本地与远程都改过，需人工处理：{real[:5]}")
+            log(f"  ↳ {len(clash)} 个文件在基线后两边都动过，但内容已一致（基线过期），放行")
 
     if not diff:
         _save_mirror(repo, local, remote, branch)
@@ -244,7 +276,12 @@ def push_via_api(repo, branch="main", log=print):
             if "\t" in line:
                 meta, path = line.split("\t", 1)
                 lfiles[path] = meta.split()[2]
-        lost = [p for p, sh in lfiles.items() if rfiles.get(p) != sh]
+        lost = [p for p, sh in lfiles.items()
+                if not _is_external(p) and rfiles.get(p) != sh]
+        skipped = [p for p in lfiles if _is_external(p) and rfiles.get(p) != lfiles[p]]
+        if skipped:
+            log(f"  ⓘ {len(skipped)} 个短视频项目托管文件本地与远程不同"
+                f"（{skipped[0]} 等），不属本站发布范围，跳过复核")
         if lost:
             raise RuntimeError(
                 "API 推送后本地文件未落到远程：%d 个，例如 %s" % (len(lost), lost[:3]))
