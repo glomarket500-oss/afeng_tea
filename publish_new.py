@@ -670,7 +670,7 @@ def make_images(prefix, title, sections, slug):
     #      teapot_daily.scene_pool(seed=slug)，壶为主体；
     #      普洱篇（AFENG_PHOTO_SRC=puer_scene）整篇走 puer_scenes.scene_pool(seed=slug)，茶饼为主体。
     _teapot_words = ("紫砂", "宜兴壶", "泥料", "朱泥", "段泥", "绿泥", "紫泥",
-                     "西施壶", "石瓢壶", "全手工", "半手工", "传承人", "壶")
+                     "西施壶", "石瓢壶", "全手工", "半手工", "传承人")
     _has_teapot = any(isinstance(h, str) and h.startswith("今日一壶") for h, _ in sections) or \
                   any(w in title for w in ("紫砂", "宜兴", "壶")) or \
                   sum(w in title + " " + " ".join(" ".join(ps) for _, ps in sections)
