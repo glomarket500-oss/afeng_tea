@@ -145,17 +145,41 @@ def pick(title, sections_text, need, want_person=True, min_count=0):
     return ranked[:need]
 
 
+def _teapot_vetting():
+    """读人工视觉核验清单：dirty（禁止使用）/ clean（已验证干净，优先用）。
+
+    为什么需要：紫砂实拍图走「真实照片免检」，像素检测只查 AI 图。2026-12-06
+    07:40 故事篇的 s7 因此把一张紫砂展览现场照（1119_77.jpg，展板满屏汉字＋
+    一张男性照片）直接放上了线。图库里还混着电商详情图（规格表、价格、壶身
+    刻字）。核验清单在 images/photo_text_blacklist.json，由人工目视维护。
+    """
+    import json
+
+    f = Path(__file__).parent / "images" / "photo_text_blacklist.json"
+    if not f.exists():
+        return set(), set()
+    try:
+        node = (json.loads(f.read_text(encoding="utf-8")) or {}).get("teapot") or {}
+    except Exception:
+        return set(), set()
+    return set(node.get("dirty") or []), set(node.get("clean") or [])
+
+
 def pick_teapot(need=1):
     """紫砂壶实拍：直接扫目录（不依赖标签清单），按像素面积 + 使用次数挑。
     目录为空 → 返回 []，调用方自动退回 AI 生图。
-    去重：按内容哈希，且优先用不带 "(1)" 的原图（目录里常有大量副本）。"""
+    去重：按内容哈希，且优先用不带 "(1)" 的原图（目录里常有大量副本）。
+    核验：跳过 images/photo_text_blacklist.json 里的 dirty；clean 排最前。"""
     if not TEAPOT_SRC.exists():
         return []
     import hashlib
 
+    bad, good = _teapot_vetting()
     out, seen = [], set()
     for p in sorted(TEAPOT_SRC.iterdir(), key=lambda x: ("(1)" in x.stem, x.name)):
         if p.suffix.lower() not in (".jpg", ".jpeg", ".png", ".webp"):
+            continue
+        if p.name in bad:          # 人工核验含汉字/构图无关 → 禁止使用
             continue
         try:
             with Image.open(p) as im:
@@ -172,10 +196,12 @@ def pick_teapot(need=1):
             continue
         seen.add(digest)
         out.append({"file": p.name, "w": w, "h": h, "scene": "紫砂壶",
-                    "quality": "good", "useful_tags": ["茶具", "紫砂"], "_dir": str(TEAPOT_SRC)})
+                    "quality": "good", "useful_tags": ["茶具", "紫砂"],
+                    "_dir": str(TEAPOT_SRC), "_clean": p.name in good})
     out.sort(key=lambda m: m["w"] * m["h"], reverse=True)
     recent = _usage()
     out.sort(key=lambda m: recent.get(m["file"], 0))     # 没怎么用过的优先
+    out.sort(key=lambda m: 0 if m.get("_clean") else 1)  # 人工核验干净的排最前
     return out[:need]
 
 
