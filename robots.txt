@@ -1,4 +1,6 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://feng-tea.com/sitemap.xml
+Sitemap: https://www.feng-tea.com/sitemap.xml
+
+# 阿凤姐茶叶网站 - 允许所有搜索引擎抓取
