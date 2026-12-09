@@ -111,12 +111,24 @@ def _api(path, method="GET", payload=None, tok=None):
 # 不属于茶叶站发布范围。复核时若把它们算进来，每次推送都会误报
 # 「本地文件未落到远程」→ 发布脚本 raise → cron 记 failed（2026-12-06 紫砂篇即如此）。
 _EXTERNAL_PREFIXES = ("assets/video-covers/", "assets/video/")
-_EXTERNAL_FILES = ("video.html",)
+_EXTERNAL_FILES = ("video.html", "xhs.html", "robots.txt")
 
 
 def _is_external(path):
     """是否为短视频项目托管的文件（本站不负责其内容一致性）。"""
     return path.startswith(_EXTERNAL_PREFIXES) or path in _EXTERNAL_FILES
+
+
+# 站方（glomarket500-oss）两次 commit 明确删除的「未經授權發佈」文章：
+#   18870174（12-08 14:10）删文章+卡片+配图；73440746（12-08 15:19）再次清理。
+# 本地副本保留备查，但永远不该再推到远程。若把它们算进复核，
+# 每次发布会报「10 个文件未落到远程」→ raise → cron 记 failed，而文章其实已上线。
+_ABANDONED_MARKS = ("MLX2601", "a20261207428c19")
+
+
+def _is_abandoned(path):
+    """站方已删除、本站不再推送的历史残留文件。"""
+    return any(m in path for m in _ABANDONED_MARKS)
 
 
 def push_via_api(repo, branch="main", log=print):
@@ -176,6 +188,10 @@ def push_via_api(repo, branch="main", log=print):
     if _ext:
         diff = [ln for ln in diff if not _is_external(ln.split("\t")[-1])]
         log(f"  ↳ 跳过 {len(_ext)} 个短视频项目文件（不由本站推送）")
+    _old = [ln for ln in diff if _is_abandoned(ln.split("\t")[-1])]
+    if _old:
+        diff = [ln for ln in diff if not _is_abandoned(ln.split("\t")[-1])]
+        log(f"  ↳ 跳过 {len(_old)} 个站方已删除的历史文件（MLX2601 等，不再推回）")
 
     # 同一个文件两边都动过 → 真冲突，必须人工看（其余情况都能安全合并）
     if others and diff:
@@ -254,6 +270,13 @@ def push_via_api(repo, branch="main", log=print):
 
     tree = _api(f"/repos/{owner}/{name}/git/trees", method="POST",
                 payload={"base_tree": remote_tree, "tree": entries}, tok=tok)
+    if tree["sha"] == remote_tree:
+        # 差异清单非空、但上传后内容与远程逐字节相同（典型：镜像基线过期，
+        # 上次自己推的文件被当成待推）。此时建 commit 只会产生空提交，
+        # 把 main 的历史灌满垃圾——直接对齐基线收工。
+        _save_mirror(repo, local, remote, branch)
+        log("  ↳ 内容与远程完全一致（基线曾过期），已对齐镜像记录，未产生空提交")
+        return "up-to-date"
     msg = _git(repo, "log", "-1", "--format=%B", local).strip() or "publish"
     commit = _api(f"/repos/{owner}/{name}/git/commits", method="POST",
                   payload={"message": msg, "tree": tree["sha"], "parents": [remote]}, tok=tok)
@@ -263,6 +286,10 @@ def push_via_api(repo, branch="main", log=print):
     verify = _api(f"/repos/{owner}/{name}/git/ref/heads/{branch}", tok=tok)["object"]["sha"]
     if verify != commit["sha"]:
         raise RuntimeError(f"API 推送后复核失败：远程 {verify[:7]} ≠ 新提交 {commit['sha'][:7]}")
+    # ref 已指到新提交 = 推送确已生效。基线必须在此刻落盘：
+    # 若等到内容复核再存，一旦复核报错就 raise，镜像永远停在旧基线，
+    # 下次发布会把「本次自己推的文件」当成他人改动 → 假冲突（2026-12-09 故事篇即如此）。
+    _save_mirror(repo, local, verify, branch)
     new_tree = _api(f"/repos/{owner}/{name}/git/commits/{verify}", tok=tok)["tree"]["sha"]
     if new_tree != local_tree:
         # 远程 main 还被短视频项目共用（video.html、assets/video-covers/*）：
@@ -277,7 +304,7 @@ def push_via_api(repo, branch="main", log=print):
                 meta, path = line.split("\t", 1)
                 lfiles[path] = meta.split()[2]
         lost = [p for p, sh in lfiles.items()
-                if not _is_external(p) and rfiles.get(p) != sh]
+                if not _is_external(p) and not _is_abandoned(p) and rfiles.get(p) != sh]
         skipped = [p for p in lfiles if _is_external(p) and rfiles.get(p) != lfiles[p]]
         if skipped:
             log(f"  ⓘ {len(skipped)} 个短视频项目托管文件本地与远程不同"
