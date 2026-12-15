@@ -243,7 +243,22 @@ footer a{color:#a8d5a2}
         <button class="tab-btn" type="button" onclick="filterVideos('pinjian', this)">品鑑教學</button>
     </div>
 
-    <div class="video-grid" id="videoGrid">
+    <div class="video-grid" id="videoGrid">            <!-- 影片卡片 -->
+            <div class="video-card" onclick="playVideo('https://afeng-media-1455467655.cos.ap-guangzhou.myqcloud.com/tea-videos/2026-12-15/b9479e2b99cef5a3543130a41ce861ad.mp4')">
+                <div class="thumbnail">
+                    <img src="https://afeng-media-1455467655.cos.ap-guangzhou.myqcloud.com/tea-videos/covers/2026-12-15/b9479e2b99cef5a3543130a41ce861ad.jpg" alt="b9479e2b99cef5a3543130a41ce861ad" loading="lazy">
+                    <span class="duration">0:19</span>
+                    <div class="play-overlay"><span class="play-icon">▶</span></div>
+                </div>
+                <div class="video-info">
+                    <h3>b9479e2b99cef5a3543130a41ce861ad</h3>
+                    <p class="meta"><span class="date">2026-12-15</span> · <span class="views">👁 300+ 觀看</span></p>
+                </div>
+                <div class="card-follow-btn">
+                    <a href="https://channels.weixin.qq.com/platform/pages/home" target="_blank" class="btn-follow">▶ 关注视频号看更多</a>
+                </div>
+            </div>
+
         <div class="video-card portrait" data-category="farm">
             <div class="video-thumb">
                 <video controls playsinline preload="metadata"
