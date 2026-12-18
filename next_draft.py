@@ -25,6 +25,16 @@ STATE = REPO / ".published_drafts.json"
 # 硬性红线：茶叶站永不发布陈皮题材（2026-11-17 站方要求）
 BAN_WORDS = ("陈皮", "新会", "柑普", "小青柑", "柑皮")
 
+# 专栏点评稿不进故事篇候选：紫砂/普洱点评由各自栏目（04:40 / 20:30）负责，
+# 07:40 是凤凰单丛故事篇，不能重复发同一篇（2026-12-18 实测：选到紫砂点评稿被 QC 拦下）
+COMMENTARY_MARKERS = (
+    "阿凤姐点评紫砂新闻",
+    "紫砂圈这条消息，阿凤姐怎么看",
+    "阿凤姐说紫砂：",
+    "阿凤姐聊紫砂：",
+    "阿凤姐给茶友提个醒",
+)
+
 
 def load_state():
     if STATE.exists():
@@ -99,6 +109,9 @@ def candidates(today_only=False):
         # 陈皮题材一律跳过（标题或开头出现即踢掉，双保险）
         _t = draft_title(p)
         if any(w in _t for w in BAN_WORDS) or any(w in raw[:1500] for w in BAN_WORDS):
+            continue
+        # 专栏点评稿跳过：属于紫砂/普洱栏目，不是 07:40 故事篇
+        if any(m in _t for m in COMMENTARY_MARKERS):
             continue
         out.append({
             "path": str(p),
