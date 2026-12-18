@@ -60,16 +60,24 @@ def draft_title(p):
     return p.stem
 
 
+def slug_core(stem):
+    """剥掉 slug 的日期前缀和站名后缀，得到核心标题"""
+    s = re.sub(r"[^\u4e00-\u9fa5A-Za-z0-9]", "", stem)
+    s = re.sub(r"^\d{6,}", "", s)      # 日期前缀（20261215…）
+    s = re.sub(r"阿凤姐$", "", s)     # 站名后缀
+    return s
+
+
 def is_published(p, st):
     if p.name in st:
         return True
-    # 兜底：仓库里已有标题高度相似的页面
-    title = re.sub(r"[^\u4e00-\u9fa5A-Za-z0-9]", "", draft_title(p))[:12]
-    if not title:
+    # 兜底：仓库里已有标题高度相似的页面（双向子串匹配）
+    title = re.sub(r"[^\u4e00-\u9fa5A-Za-z0-9]", "", draft_title(p))
+    if len(title) < 6:
         return False
     for f in REPO.glob("articles/*.html"):
-        stem = re.sub(r"[^\u4e00-\u9fa5A-Za-z0-9]", "", f.stem)
-        if title and title in stem:
+        core = slug_core(f.stem)
+        if core and (title in core or core in title):
             return True
     return False
 
