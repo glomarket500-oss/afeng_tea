@@ -82,11 +82,14 @@ def is_published(p, st):
     if p.name in st:
         return True
     # 兜底：仓库里已有标题高度相似的页面（双向子串匹配）
-    title = re.sub(r"[^\u4e00-\u9fa5A-Za-z0-9]", "", draft_title(p))
+    # 「阿凤姐」在标题里可能出现在中间（八点到店，阿凤姐先把…），slug 里却在末尾，
+    # 只剥 slug 后缀会让两边差一个站名而永不匹配 → 比较前两边都去掉。
+    raw = re.sub(r"[^\u4e00-\u9fa5A-Za-z0-9]", "", draft_title(p)).replace("阿凤姐", "")
+    title = raw
     if len(title) < 6:
         return False
     for f in REPO.glob("articles/*.html"):
-        core = slug_core(f.stem)
+        core = slug_core(f.stem).replace("阿凤姐", "")
         if core and (title in core or core in title):
             return True
     return False
