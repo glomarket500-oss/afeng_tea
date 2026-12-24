@@ -145,6 +145,30 @@ OVERRIDE = Path(r"C:\afeng_tea\cache\puer_news_override.json")
 USED = Path(r"C:\afeng_tea\cache\puer_used_news.json")
 NEWS_WINDOW_DAYS = 7          # 当天没有合格新闻时，允许回看 7 天内
 
+# ---- 事件级去重（2026-12-24 修）------------------------------------------
+# 原来只按 URL 去重：12-22 用观点网、12-23 用县政府官网报同一件事
+# （八马勐海第四座超级工厂奠基），URL 不同就都放行，连写两天。
+# 现在加标题指纹：共享 ≥2 个 4 字连续片段，或共享 1 个且两边都带事件动词，
+# 就判同一事件，弃用。用历史 17 条已用标题实测：同事件全命中、无误伤。
+_EVENT_HINT = ("奠基", "开工", "启动", "开幕", "举办", "签约", "投产", "发布", "召开",
+               "成立", "揭幕", "落成", "扩建", "涨价", "上涨", "查处", "通报", "标准",
+               "园区", "工厂")
+
+
+def _grams4(t):
+    t = re.sub(r"[^\u4e00-\u9fff]", "", t or "")
+    return {t[i:i + 4] for i in range(len(t) - 3)}
+
+
+def _same_event(a, b):
+    c = _grams4(a) & _grams4(b)
+    if not c:
+        return False
+    if len(c) >= 2:
+        return True
+    return (any(k in (a or "") for k in _EVENT_HINT)
+            and any(k in (b or "") for k in _EVENT_HINT))
+
 
 def _used():
     try:
@@ -158,6 +182,15 @@ def _used():
 
 def _used_urls():
     return {x.get("url") for x in _used() if x.get("url")}
+
+
+def _dup_event(title):
+    """这条新闻的标题跟最近写过的新闻是不是同一件事"""
+    for x in _used()[-60:]:
+        old = x.get("title") or ""
+        if old and _same_event(title, old):
+            return old
+    return None
 
 
 def _mark_used(news):
@@ -329,6 +362,12 @@ def build_draft():
         print(f"⚠ 今天与最近 {NEWS_WINDOW_DAYS} 天都没有可用且未用过的普洱真新闻，按规矩不发。")
         return None, False, None
 
+    # 事件级去重（2026-12-24 修）：同一件事不许写第二遍，哪怕 URL 不同
+    dup = _dup_event(news.get("title") or "")
+    if dup:
+        print(f"  ⚠ 放弃：与已写过的新闻同一事件，不发重复稿 → “{dup[:40]}”")
+        return None, False, None
+
     material = (f"发布日期：{news.get('date', '')}\n"
                 f"新闻标题：{news.get('title', '')}\n"
                 f"正文摘录：{_clean(news.get('snippet') or '', 400)}\n"
@@ -352,11 +391,13 @@ def build_draft():
 
 
 def publish(fp, mode=""):
-    args = [str(REPO / ".venv" / "Scripts" / "python.exe"), "publish_new.py", str(fp), "--no-teapot"]
+    args = [str(REPO / ".venv" / "Scripts" / "python.exe"), "publish_new.py", str(fp),
+            "--no-teapot", "--category", "普洱点评"]
     if mode:
         args.append(mode)
     env = dict(__import__("os").environ)
-    env["AFENG_NO_REAL"] = "1"
+    env.pop("AFENG_NO_REAL", None)
+    env["AFENG_REUSE_IMAGES"] = "1"
     env["AFENG_PHOTO_SRC"] = "puer_scene"
     print(f"\n=== 发布：{' '.join(args[1:])} ===")
     return subprocess.run(args, cwd=str(REPO), env=env).returncode

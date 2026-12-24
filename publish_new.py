@@ -298,11 +298,16 @@ def parse_draft(raw):
 # 所以：正向只描述「想要什么」（素面、肌理），不要的东西一律进 NEG_PROMPT。
 NEG_PROMPT = ("文字, 汉字, 中文字, 书法, 毛笔字, 刻字, 隶书, 楷书, 篆书, 篆刻, 印章, "
               "落款, 题字, 对联, 水印, logo, 字母, 英文单词, 数字, 字幕, 招牌, 标签, "
-              "包装文字, 书页文字, 海报文字, "
+              "包装文字, 书页文字, 海报文字, 花纹, 图案, 纹样, 贴花, 印花, 装饰花纹, "
               "人脸, 正脸, 侧脸, 面孔, 五官, 眼睛, 面部特写, 人像, 人物肖像, 半身像, "
               "人像摄影, 肖像照, 人物特写, 女性面孔, 男性面孔, 老人面孔, 自拍, 摆拍人物")
-NO_TEXT = ("；所有罐子、瓶袋、木牌、壶身、包装一律素面无花纹、无装饰，"
-           "表面是纯净的材质肌理，构图干净、留白充足")
+
+# 2026-12-07 根因修复：正向后缀里绝不能出现任何「器物名词」。
+# 旧值「所有罐子、瓶袋、木牌、壶身、包装一律素面无装饰」+ 生效版「所有器物与包装一律素面无装饰」
+# 把「壶身/器物/包装」当内容喂给扩散模型，于是茶叶题材整篇被画成满架茶壶：
+# 雪片篇 8 张图（茶园、公道汤、焙笼…）全部变成紫砂壶陈列，用户当场指出。
+# 机制同 12-05 的「禁令写在正向里会被当内容读」。结论：正向只留纯质感与构图词。
+NO_TEXT = "，表面是纯净的材质肌理，构图干净、留白充足"
 
 # 关键词 → 场景描述
 SCENE_MAP = [
@@ -366,7 +371,17 @@ COVER_SHOP = "木质茶席上凤凰单丛干茶叶，晨光斜射，构图舒展
 # 只能从提示词源头掐掉（2026-11-20 封面两个茶罐上全是伪汉字）。
 # 2026-12-05 再修一层：正向里不要提「文字/汉字/印章」这些词（提了反而画），
 # 只描述素面肌理；真正的禁令在 NEG_PROMPT，由 gen_image 作为 negative_prompt 发出去。
-NO_TEXT = "，画面内所有器物与包装一律素面无装饰，表面是纯净的材质肌理，构图干净"
+# ★ 2026-12-07 三修：旧值「画面内所有器物与包装一律素面无装饰」里的「器物 / 包装」
+#   就是「壶」的同义召唤词，实测让茶叶文章的 8 张图全变成紫砂壶摆件。
+#   正向提示词里只允许出现「材质肌理 / 构图 / 留白」这类不可见的词，任何名词都别提。
+NO_TEXT = "，表面是纯净的材质肌理，构图干净、留白充足"
+
+# ★ 2026-12-07：非紫砂题材（茶叶、茶园、茶汤、焙火、店铺日常）显式负向排除「壶」。
+# 起因：雪片篇 8 张图全是紫砂壶摆件，连「凤凰山脉高山茶园」都画成了壶架。
+# 只改正向还不够稳（模型对「茶」的默认联想就是壶），负向里明写一遍才压得住。
+# 紫砂题材（_has_teapot 为真）不加这段，否则会把壶本身也压掉。
+NEG_NO_TEAPOT = ("茶壶, 紫砂壶, 陶壶, 瓷器茶壶, 提梁壶, 石瓢壶, 西施壶, 壶盖, 壶嘴, "
+                 "茶具陈列, 博古架, 一排茶壶, 成排茶壶, 茶壶特写, 茶壶静物")
 
 
 
@@ -476,14 +491,20 @@ def _rl_hit(pause):
         _RL_UNTIL[0] = max(_RL_UNTIL[0], time.time() + pause)
 
 
-def gen_image(api_key, prompt, retries=6):
+def gen_image(api_key, prompt, retries=6, neg_extra=""):
     url = "https://api.siliconflow.cn/v1/images/generations"
+    # ★ 2026-12-07：这里原本无条件再拼一次 NO_TEXT，而 build_prompts 产出的 desc
+    #   已经含 NO_TEXT，导致「器物与包装」在正向提示词里出现两遍、权重翻倍，
+    #   茶叶题材被画成满架茶壶。改为「没有才补，有就不重复」。
+    if "纯净的材质肌理" not in prompt:
+        prompt = prompt + NO_TEXT
+    neg = NEG_PROMPT + ("，" + neg_extra if neg_extra else "")
     payload = {
         "model": "Kwai-Kolors/Kolors",           # ★ 唯一允许：免费
-        "prompt": f"{prompt}，{NO_TEXT}",
+        "prompt": prompt,
         # ★ 2026-12-05：禁令走负向通道。写在正向里会被模型当内容读，
         #   导致壶身/罐身出现伪汉字、伪书法、伪印章（11-20、12-05 两次实测）。
-        "negative_prompt": NEG_PROMPT,
+        "negative_prompt": neg,
         # ★ 2026-12-02 起 SiliconFlow 不再接受 1024x576（HTTP 400 code 20015），
         #   现在只给 1024x1024 / 960x1280 / 768x1024 / 720x1440 / 720x1280 —— 全是方图或竖图。
         #   取最大的方图 1024x1024，再由 to_webp 居中裁成 869x489（16:9）。
@@ -640,6 +661,24 @@ except Exception:            # 模块缺失不该拖垮发文，退化为纯 AI
 
 USE_REAL_PHOTOS = os.environ.get("AFENG_NO_REAL") != "1"
 
+# 2026-12-14 站方要求：免费 Kolors 服务端不可用期间，改走「借用已上线文章图」兜底。
+# 开关 AFENG_REUSE_IMAGES=1：完全不调 SiliconFlow，把 images/full/ 里已上线的图
+# 当作本篇的配图（meta 带 _dir 指向 images/full，RP.prepare 直接读并转存）。
+REUSE_IMAGES = os.environ.get("AFENG_REUSE_IMAGES") == "1"
+
+
+def _reuse_image_pool(seed, n):
+    """从已上线文章的 images/full/ 里挑 n 张不同的图（按 seed 稳定随机）。"""
+    full_dir = REPO / "images" / "full"
+    files = [f for f in os.listdir(full_dir)
+             if f.endswith(".webp") and f != "homepage-hero.webp"
+             and not f.startswith(("a20261213", "a20261214"))]
+    import random
+    rng = random.Random(seed)
+    rng.shuffle(files)
+    return files[:n]
+
+
 # 「今日一壶」专属图位（稿子幕数多、图位不够时必须显式对齐，否则会被前一幕抢走）
 TEAPOT_LAST_KEY = None
 
@@ -651,9 +690,12 @@ IMG_WORKERS = 2   # 并行生图并发数（免费 Kolors 按分钟限流，429 
 
 def make_images(prefix, title, sections, slug):
     env = load_env()
-    key = env.get("SILICONFLOW_API_KEY")
-    if not key:
-        raise SystemExit("❌ 缺少 SILICONFLOW_API_KEY")
+    if REUSE_IMAGES:
+        key = None   # 借用图模式：完全不调 SiliconFlow，无需 Key
+    else:
+        key = env.get("SILICONFLOW_API_KEY")
+        if not key:
+            raise SystemExit("❌ 缺少 SILICONFLOW_API_KEY")
     prompts = build_prompts(title, sections)
 
     # 紫砂壶图位：正文最后一幕若是「今日一壶」，固定占用最后一个图位
@@ -666,15 +708,23 @@ def make_images(prefix, title, sections, slug):
     # ── 专栏整篇场景化（2026-11-27）：禁「几篇文章图差不多」──
     # 站方原话：图片要根据场景来上 AI 图，绝对不能看起来一样的图片出现。
     # 以前根因：ALT/SCENE 模板 8 条茶图循环复用 → 紫砂篇出来是玻璃公道杯/干茶叶。
-    # 现在：紫砂题材（有「今日一壶」栏目，或标题/正文含紫砂关键词）整篇走
+    # 现在：紫砂题材（标题含壶类词，或「除今日一壶栏目以外」的正文紫砂词≥3）整篇走
     #      teapot_daily.scene_pool(seed=slug)，壶为主体；
+    #      普通茶叶稿即使带了「今日一壶」栏目也走通用茶场景，只有那一格用壶图（teapot_key）。
     #      普洱篇（AFENG_PHOTO_SRC=puer_scene）整篇走 puer_scenes.scene_pool(seed=slug)，茶饼为主体。
     _teapot_words = ("紫砂", "宜兴壶", "泥料", "朱泥", "段泥", "绿泥", "紫泥",
                      "西施壶", "石瓢壶", "全手工", "半手工", "传承人")
-    _has_teapot = any(isinstance(h, str) and h.startswith("今日一壶") for h, _ in sections) or \
-                  any(w in title for w in ("紫砂", "宜兴", "壶")) or \
-                  sum(w in title + " " + " ".join(" ".join(ps) for _, ps in sections)
-                      for w in _teapot_words) >= 3
+    # ★ 2026-12-07 修（「上图全是壶」的总根因）：原第一项是「存在今日一壶栏目 → 整篇按紫砂题材」，
+    #   而每日发文脚本给每篇稿都自动加「今日一壶」栏目 —— 于是每篇 _has_teapot 恒为 True，
+    #   7 张 AI 图全被换成 teapot_daily 场景池里的紫砂壶，连茶叶店早班稿的封面都是壶。
+    #   栏目只该占用它自己那一个图位（上面 teapot_key 已在管），不该把整篇题材改成紫砂。
+    #   现在判整篇题材只看标题 + 「除今日一壶以外的正文」。
+    _topic_text = title + " " + " ".join(
+        " ".join(ps) for h, ps in sections
+        if not (isinstance(h, str) and h.startswith("今日一壶"))
+    )
+    _has_teapot = any(w in title for w in ("紫砂", "宜兴", "壶")) or \
+                  sum(w in _topic_text for w in _teapot_words) >= 3
     try:
         if os.environ.get("AFENG_PHOTO_SRC") == "puer_scene":
             import puer_scenes as PS
@@ -704,18 +754,30 @@ def make_images(prefix, title, sections, slug):
                 print(f"  [AI 生图] 剩余的 {len(slots) - len(picked)} 张走免费 Kolors")
             else:
                 print("  [真实照片] 图库里没有合适的，全部用 AI 生图")
-            # 紫砂壶图位：一律 AI 生图（2026-11-20 站方要求：紫砂内容不用实拍照）
-            if teapot_key:
-                print("  [紫砂壶] 按规范用 AI 生图（不使用实拍照）")
-                try:
-                    import teapot_daily as TP
-                    for p in prompts:
-                        if p["key"] == teapot_key:
-                            p["desc"] = TP.image_prompt()
-                except Exception:
-                    pass
+            # ★ 2026-12-07 删掉原「紫砂壶图位：一律 AI 生图（站方要求不用实拍照）」整块。
+            #   它无条件把 desc 换成壶 AI 提示词并打印「不使用实拍照」，但紧接着下面
+            #   「紫砂壶图位（站方规则）：壶必须真实」那段又用实拍壶图把结果覆盖掉，
+            #   日志于是自相矛盾（先说不用实拍，下一行就用实拍 1119_27）。
+            #   而且同样的 AI 兜底在下面「not in real_map」那段已有一份。
+            #   现在只剩一条链：先取实拍壶图 → 取不到才用 TP.image_prompt() 走 AI。
         except Exception as e:
             print(f"  [真实照片] 取材失败，全部用 AI：{type(e).__name__}: {e}")
+
+    # ★ 借用图补齐（AFENG_REUSE_IMAGES=1）：real_map 还缺的图位，从已上线文章图里抽
+    #   （meta 带 _dir 指向 images/full，RP.prepare 直接读已上线 webp，不碰 SiliconFlow）
+    if REUSE_IMAGES:
+        reuse_full_dir = REPO / "images" / "full"
+        missing = [pp["key"] for pp in prompts
+                   if pp["key"] not in real_map and pp["key"] != teapot_key]
+        pool = _reuse_image_pool(_variety_seed(slug), len(missing))
+        reused = 0
+        for k, f in zip(missing, pool):
+            real_map[k] = {"file": f, "_dir": str(reuse_full_dir),
+                           "w": 869, "h": 489, "quality": "good",
+                           "scene": "已上线文章借图", "useful_tags": ["茶席", "茶叶"]}
+            reused += 1
+        if reused:
+            print(f"  [借用图] 补齐 {reused} 张已上线文章图（无 AI 生图）")
 
     # 紫砂壶图位（站方规则 2026-11-20）：
     # 这一格讲的是「壶」这个物体，不是人物——所以永远用实拍壶图，不用 AI 编壶。
@@ -740,6 +802,9 @@ def make_images(prefix, title, sections, slug):
         except Exception as e:
             print(f"  [紫砂壶] 专属提示词不可用（{type(e).__name__}），沿用通用提示词")
 
+    # 非紫砂题材：负向显式排壶（见 NEG_NO_TEAPOT 注释）
+    _neg_extra = "" if _has_teapot else NEG_NO_TEAPOT
+
     dims = {}
     audit_log = []
     full_dir = REPO / "images" / "full"
@@ -761,12 +826,14 @@ def make_images(prefix, title, sections, slug):
                 _log(f"  [{p['key']:5s}] {w}×{h} {sz//1024:3d}KB  真实照片 ✓（免检）")
                 return p["key"], (w, h), []
             except Exception as e:
+                if REUSE_IMAGES:
+                    raise RuntimeError(f"借用图准备失败（不回退 AI 生图）：{p['key']} <- {e}")
                 _log(f"  [{p['key']:5s}] 真实照片不可用（{e}），改用 AI 生图")
         warns = []
         for attempt in range(2):          # 合规不过 → 换更保守构图重生一次（仍只用免费模型）
             desc = p["desc"] if attempt == 0 else p["desc"] + SAFER_SUFFIX
             try:
-                u = gen_image(key, desc)
+                u = gen_image(key, desc, neg_extra=_neg_extra)
                 raw = urllib.request.urlopen(u, timeout=120).read()
                 w, h, sz = to_webp(raw, full_dir / f"{prefix}-{p['key']}.webp", 869, 489)
                 warns = audit_image(full_dir / f"{prefix}-{p['key']}.webp")
@@ -953,6 +1020,72 @@ def pretty_head(head, seed=0):
     return h or "接着聊"
 
 
+_TBL_TH = "background:#f7f2e8;padding:10px 12px;border:1px solid #e2d9cb;text-align:left;font-weight:600"
+_TBL_TD = "padding:9px 12px;border:1px solid #e2d9cb;vertical-align:top"
+
+
+def _esc(t):
+    return t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _em(text):
+    """单元格文本：转义 + **粗体** -> <strong>（2026-12-07：原先整段 replace 把粗体直接吞掉）"""
+    return re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", _esc(text))
+
+
+def _tbl_cells(line):
+    s = line.strip()
+    if s.startswith("|"):
+        s = s[1:]
+    if s.endswith("|"):
+        s = s[:-1]
+    return [c.strip() for c in s.split("|")]
+
+
+def _is_tbl_sep(line):
+    s = line.strip()
+    return bool(s) and "-" in s and set(s) <= set("|-: ")
+
+
+def render_paras(paras):
+    """段落渲染：识别 markdown 表格块渲染成 <table>，其余按段落输出。
+
+    2026-12-07 修：手稿里的表格（做法表/品類碼表/茶號资料表）原先被逐行包成
+    <p>| 溫度 | 一百二十度…|</p>，页面上是一堆竖线。表格行必须以 | 开头连块消费。
+    """
+    out = []
+    i, n = 0, len(paras)
+    while i < n:
+        line = paras[i]
+        if line.strip().startswith("|"):
+            block = []
+            while i < n and paras[i].strip().startswith("|"):
+                block.append(paras[i])
+                i += 1
+            rows = [[c for c in _tbl_cells(b)] for b in block if not _is_tbl_sep(b)]
+            rows = [r for r in rows if any(c for c in r)]
+            if not rows:
+                continue
+            width = max(len(r) for r in rows)
+            rows = [r + [""] * (width - len(r)) for r in rows]
+            out.append('<div class="kb-table-wrap" style="overflow-x:auto;margin:20px 0">')
+            out.append('<table class="kb-table" style="width:100%;border-collapse:collapse;'
+                       'background:#fffdf8;border:1px solid #e2d9cb;font-size:.95em">')
+            out.append("<thead><tr>" + "".join(
+                f'<th style="{_TBL_TH}">{_em(c)}</th>' for c in rows[0]) + "</tr></thead>")
+            if len(rows) > 1:
+                out.append("<tbody>")
+                for r in rows[1:]:
+                    out.append("<tr>" + "".join(
+                        f'<td style="{_TBL_TD}">{_em(c)}</td>' for c in r) + "</tr>")
+                out.append("</tbody>")
+            out.append("</table></div>")
+        else:
+            out.append(f"<p>{line.replace('**', '')}</p>")
+            i += 1
+    return out
+
+
 def build_body(lead, qa, sections, faq, tags, preview, prompts, dims, prefix):
     seed = _variety_seed(lead or "")
     out = [f'<p class="lead" style="font-size:1.06em;color:#4a7023;font-weight:600;line-height:1.95">{lead}</p>']
@@ -973,8 +1106,7 @@ def build_body(lead, qa, sections, faq, tags, preview, prompts, dims, prefix):
 
     for i, (head, paras) in enumerate(sections):
         out.append(f"<h2>{pretty_head(head, seed + i)}</h2>")
-        for p in paras:
-            out.append(f"<p>{p.replace('**', '')}</p>")
+        out.extend(render_paras(paras))
         _free = [x for x in prompts[1:] if x["key"] != TEAPOT_LAST_KEY]
         p_meta = _free[i] if i < len(_free) else None
         if TEAPOT_LAST_KEY and i == len(sections) - 1:
@@ -1065,6 +1197,11 @@ def build_page(meta, lead, qa, sections, faq, tags, preview, prompts, dims):
     cover_url = f"{SITE}/images/full/{prefix}-cover.webp"
     t = re.sub(r'(<meta property="og:image" content=")[^"]*(")', lambda m: m.group(1) + cover_url + m.group(2), t, count=1)
     t = re.sub(r'(<meta name="twitter:image" content=")[^"]*(")', lambda m: m.group(1) + cover_url + m.group(2), t, count=1)
+    # 栏目标记 meta：哨兵按它分类，不再按 slug 关键词瞎猜（见 main() 里 --category 的注释）
+    _cat = meta.get("category") or ""
+    if _cat:
+        _cat_esc = _html.escape(_cat, quote=True)
+        t = t.replace("<title>", f'<meta name="afeng-category" content="{_cat_esc}">\n<title>', 1)
     # keywords（meta 标签；JSON-LD 的 keywords 由 rebuild_jsonld 写数组）
     kw = ",".join(x.lstrip("#") for x in tags)
     if '<meta name="keywords"' in t:
@@ -1335,6 +1472,14 @@ def main():
     dry = "--dry-run" in flags
     skip_img = "--skip-images" in flags
     no_push = "--no-push" in flags
+    # 栏目标记（2026-12-24）：故事篇/紫砂点评/普洱点评。写进文章页 <meta name="afeng-category">，
+    # 供哨兵 afeng_sentinel.py 准确判断「今天某栏目已发」——此前哨兵按 slug 关键词猜，
+    # 而 slug 是标题不含“紫砂/普洱”，一律误判成故事篇 → 紫砂/普洱天天判缺 → 每小时重造一篇
+    # （12-23 紫砂被补发 4 篇、12-24 又补 1 篇）。writer 不传就空串，不影响老流程。
+    category = ""
+    for _i, _a in enumerate(sys.argv):
+        if _a == "--category" and _i + 1 < len(sys.argv):
+            category = sys.argv[_i + 1].strip()
 
     if not draft.exists():
         raise SystemExit(f"❌ 草稿不存在: {draft}")
@@ -1414,6 +1559,7 @@ def main():
         "title": title, "slug": slug, "prefix": prefix, "desc": desc,
         "date": date, "zh_date": zh_dt,
         "zh_date_only": now.strftime("%Y年%m月%d日"),
+        "category": category,
         "iso_time": dt_iso, "zh_dt": zh_dt,
         "new_dt": dt_iso,
         "prev_slug": prev_slug, "prev_title": prev_title,
@@ -1532,6 +1678,26 @@ def main():
         print(f"✅ 已标记发布: {draft.name}（累计 {len(st)} 篇）")
     except Exception as e:
         print(f"⚠ 标记失败: {e}")
+
+    # 栏目发布登记（2026-12-24）：哨兵 afeng_sentinel.py 按它判断
+    # 「今天某栏目已经发过」，不再按 slug 关键词猜分类去重复补发
+    if category in ("故事篇", "紫砂点评", "普洱点评"):
+        try:
+            reg_p = REPO / "cache" / "sentinel" / "published.json"
+            reg_p.parent.mkdir(parents=True, exist_ok=True)
+            reg = {}
+            try:
+                reg = json.loads(reg_p.read_text(encoding="utf-8"))
+            except Exception:
+                reg = {}
+            day = reg.setdefault(date_compact, {})
+            if category not in day:
+                day[category] = []
+            if slug not in day[category]:
+                day[category].append(slug)
+            reg_p.write_text(json.dumps(reg, ensure_ascii=False, indent=1), encoding="utf-8")
+        except Exception as e:
+            print(f"⚠ 栏目登记失败（不影响发布）: {e}")
 
     warn_txt = ("7 张全部通过（无正脸 / 无汉字）" if not audit_log
                 else "; ".join(f"{k}:{'/'.join(v)}" for k, v in audit_log))

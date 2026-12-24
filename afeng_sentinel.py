@@ -85,6 +85,34 @@ def _skip_set():
         return set()
 
 
+REGISTRY = REPO / "cache" / "sentinel" / "published.json"   # publish_new.py 写的栏目发布登记
+
+
+def _category_of(name, today):
+    """一个文章 slug 的栏目归属（权威顺序）：
+    ① 发布登记表 published.json（发布脚本写的，最准）
+    ② 老 slug 兜底：含「紫砂」→紫砂点评，含「普洱」→普洱点评
+    ③ 其余 → 故事篇
+    2026-12-24 修：原来只按 URL 含「紫砂/普洱」分类，而 slug 是标题、
+    不含这两个词，导致紫砂/普洱文章全被算成故事篇 → 每天恒判缺 →
+    每小时补发一篇新稿（12-23 紫砂被补 4 篇）。"""
+    name = name.rstrip(".html")
+    try:
+        reg = json.loads(REGISTRY.read_text(encoding="utf-8"))
+        for kind, slugs in (reg.get(today) or {}).items():
+            # sitemap 的 slug 不带日期前缀，登记表存完整 slug，两种都试
+            for cand in (name, f"{today}{name}"):
+                if cand in slugs:
+                    return kind
+    except Exception:
+        pass
+    if "紫砂" in name:
+        return "紫砂点评"
+    if "普洱" in name:
+        return "普洱点评"
+    return "故事篇"
+
+
 def today_posts(today):
     """返回 dict：故事篇/紫砂点评/普洱点评 → URL 列表（排除已改跳转的废页）"""
     out = {k: [] for k in KINDS}
@@ -95,23 +123,17 @@ def today_posts(today):
             continue
         if f"{m.group(1)}{m.group(2)}" in skip:
             continue
-        name = m.group(2)
-        if "紫砂" in name:
-            out["紫砂点评"].append(u)
-        elif "普洱" in name:
-            out["普洱点评"].append(u)
-        else:
-            out["故事篇"].append(u)
+        out[_category_of(m.group(2), today)].append(u)
     return out
 
 
 def local_drafts(today):
     files = [p.name for p in ARTICLES.glob(f"{today}*.html")]
-    return {
-        "普洱点评": any("普洱" in n for n in files),
-        "紫砂点评": any("紫砂" in n for n in files),
-        "故事篇": any(("普洱" not in n and "紫砂" not in n) for n in files),
-    }
+    # 同样改用登记表分类，老规则只兜底
+    by_kind = {k: [] for k in KINDS}
+    for n in files:
+        by_kind[_category_of(n, today)].append(n)
+    return {k: bool(by_kind[k]) for k in KINDS}
 
 
 def load_state(today):
