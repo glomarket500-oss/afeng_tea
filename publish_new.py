@@ -37,6 +37,10 @@ try:
     import article_variety as AV
 except Exception:                                   # 模块缺失时退回旧行为
     AV = None
+try:
+    import anti_template as AT
+except Exception:
+    AT = None
 
 REPO      = Path(r"C:\afeng_tea")
 TEMPLATE  = REPO / "articles" / "laocha.html"
@@ -1003,16 +1007,17 @@ _HEAD_VARIETY = {
 }
 
 
-def pretty_head(head, seed=0):
+def pretty_head(head, seed=0, avoid=None):
     """把分镜标记换成给读者看的小标题（h2 数量不变，article_qc 的 MIN_H2 不受影响）
 
     seed>0 且命中「场景开头/尾声」时从句式池取变体，避免全站同名。
+    avoid 传入最近文章已用过的小标题集合，vary 会自动轮换避开。
     """
     h = head.strip()
     if AV and seed:
         for marker, key in _HEAD_VARIETY.items():
             if h == marker:
-                return AV.vary(key, seed)
+                return AV.vary(key, seed, avoid=avoid)
     for pat, rep in _HEAD_MAP:
         if re.match(pat, h):
             h = re.sub(pat, rep, h).strip()
@@ -1088,10 +1093,11 @@ def render_paras(paras):
 
 def build_body(lead, qa, sections, faq, tags, preview, prompts, dims, prefix):
     seed = _variety_seed(lead or "")
+    avoid_heads = set(AT.recent_heads()) if AT else set()
     out = [f'<p class="lead" style="font-size:1.06em;color:#4a7023;font-weight:600;line-height:1.95">{lead}</p>']
 
     # 开篇问答标题：原本固定「🌿 开篇问答」（26/28 篇重复），改句式池变体
-    qa_head = AV.vary("qa_head", seed) if AV else "🌿 开篇问答"
+    qa_head = AV.vary("qa_head", seed, avoid=avoid_heads) if AV else "🌿 开篇问答"
     # 约 1/4 的文章不设问答块（避免每篇都以问答开头）
     with_qa = bool(qa) and (seed % 4 != 3)
     if with_qa:
@@ -1105,7 +1111,7 @@ def build_body(lead, qa, sections, faq, tags, preview, prompts, dims, prefix):
         out.append(f"<p>{a0}</p>")
 
     for i, (head, paras) in enumerate(sections):
-        out.append(f"<h2>{pretty_head(head, seed + i)}</h2>")
+        out.append(f"<h2>{pretty_head(head, seed + i, avoid=avoid_heads)}</h2>")
         out.extend(render_paras(paras))
         _free = [x for x in prompts[1:] if x["key"] != TEAPOT_LAST_KEY]
         p_meta = _free[i] if i < len(_free) else None
@@ -1131,7 +1137,7 @@ def build_body(lead, qa, sections, faq, tags, preview, prompts, dims, prefix):
                    f'border-top:1px dashed #e2d9cb;padding-top:12px">🔖 下回预告：{preview}</p>')
 
     # CTA 尾注标题：原本固定「📍 惠州买茶去哪？...」（30 次重复），改句式池变体
-    store_head = AV.vary("store_head", seed + 2) if AV else "📍 惠州买茶去哪？阿凤姐茶叶店欢迎你"
+    store_head = AV.vary("store_head", seed + 2, avoid=avoid_heads) if AV else "📍 惠州买茶去哪？阿凤姐茶叶店欢迎你"
     out.append(f"<h2>{store_head}</h2>")
     out.append(
         f"<p>🏪 <strong>店铺</strong>：{STORE['name']}<br>\n"

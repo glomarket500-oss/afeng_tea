@@ -294,12 +294,23 @@ VAR = {
 }
 
 
-def vary(key: str, seed: int, fallback: str = "") -> str:
-    """按 seed 从句式池里稳定取一个变体。"""
+def vary(key: str, seed: int, fallback: str = "", avoid=None) -> str:
+    """按 seed 从句式池里稳定取一个变体。
+
+    若抽中的值在 ``avoid`` 里（最近文章已用过的小标题），轮换到池里
+    下一个，避免全站小标题重复。全部都在 avoid 里时退回原 seed。
+    """
     pool = VAR.get(key)
     if not pool:
         return fallback
-    return pool[seed % len(pool)]
+    if avoid is None:
+        avoid = set()
+    n = len(pool)
+    for i in range(n):
+        candidate = pool[(seed + i) % n]
+        if candidate not in avoid:
+            return candidate
+    return pool[seed % n]
 
 
 def rnd_for(date_str: str, salt: str = "") -> int:
