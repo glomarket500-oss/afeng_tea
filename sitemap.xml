@@ -1,59 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
-    <loc>https://www.feng-tea.com/articles/20261229%E8%B7%91%E5%AE%8C%E6%83%A0%E9%A9%AC%E5%96%9D%E6%9D%AF%E8%8C%B6%E9%98%BF%E5%87%A4%E5%A7%90.html</loc>
-    <lastmod>2026-12-29T13:16:46+08:00</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.8</priority>
-  </url>
-
-  <url>
     <loc>https://www.feng-tea.com</loc>
-    <lastmod>2026-12-29</lastmod>
+    <lastmod>2026-12-27</lastmod>
     <changefreq>daily</changefreq>
     <priority>1.0</priority>
-  </url>
-  <url>
-    <loc>https://www.feng-tea.com/articles/20261229%E5%87%A4%E5%87%B0%E5%8D%95%E4%B8%9B%E5%B9%B4%E4%BA%A7%E5%80%BC%E7%A0%B425%E4%BA%BF%E8%BF%9B%E5%85%A8%E5%9B%BD%E7%99%BE%E5%BC%BA%E4%B8%8E%E5%85%83%E6%97%A6%E5%89%8D3%E5%A4%A9%E5%B9%B4%E8%B4%A7%E8%8C%B6%E5%88%B0%E5%BA%95%E5%80%BC%E4%B8%8D%E5%80%BC%E5%BE%97%E4%B9%B0%E9%98%BF%E5%87%A4%E5%A7%90.html</loc>
-    <lastmod>2026-12-29T09:28:55+08:00</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.8</priority>
-  </url>
-  <url>
-    <loc>https://www.feng-tea.com/articles/20261229一箱要寄出国的单丛多问了两句阿凤姐.html</loc>
-    <lastmod>2026-12-29T07:40:03+08:00</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.8</priority>
-  </url>
-  <url>
-    <loc>https://www.feng-tea.com/articles/20261229年末买壶先弄清一点它到底是泡茶用还是只拿来让人看阿凤姐.html</loc>
-    <lastmod>2026-12-29T04:40:23+08:00</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.8</priority>
-  </url>
-  <url>
-    <loc>https://www.feng-tea.com/articles/20261228普洱市盯紧从叶子到杯子我劝你别光看包装上的字阿凤姐.html</loc>
-    <lastmod>2026-12-28T20:34:03+08:00</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.8</priority>
-  </url>
-  <url>
-    <loc>https://www.feng-tea.com/articles/20261228霞婆问茶饮店洗牌茶底到底该信哪一家阿凤姐.html</loc>
-    <lastmod>2026-12-28T07:40:02+08:00</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.8</priority>
-  </url>
-  <url>
-    <loc>https://www.feng-tea.com/articles/20261228素材里查无此文但年末买壶的人这阵子更该多问两句阿凤姐.html</loc>
-    <lastmod>2026-12-28T04:40:14+08:00</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.8</priority>
-  </url>
-  <url>
-    <loc>https://www.feng-tea.com/articles/20261227茶叶出口量减价增凤凰单丛上了全国品牌榜阿凤姐.html</loc>
-    <lastmod>2026-12-27T20:55:11+08:00</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.8</priority>
   </url>
   <url>
     <loc>https://www.feng-tea.com/articles/20261227%E5%87%8F%E4%BA%A7%E4%B8%89%E6%88%90%E7%9A%84%E5%B9%B4%E6%99%AF%E6%AF%8D%E6%A0%91%E6%AF%9B%E8%8C%B6%E4%B8%89%E4%B8%87%E5%85%AB%E4%B8%80%E6%96%A4%E5%B9%B3%E4%BB%B7%E8%8C%B6%E4%B8%BA%E4%BD%95%E5%8F%8D%E8%80%8C%E5%8D%96%E4%B8%8D%E5%8A%A8%E9%98%BF%E5%87%A4%E5%A7%90.html</loc>
@@ -1077,13 +1028,13 @@
   </url>
   <url>
     <loc>https://www.feng-tea.com/articles/songzhong.html</loc>
-    <lastmod>2026-12-29</lastmod>
+    <lastmod>2026-12-27</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://www.feng-tea.com/articles/tea-road.html</loc>
-    <lastmod>2026-12-29</lastmod>
+    <lastmod>2026-12-27</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
   </url>
@@ -1423,4 +1374,11 @@
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
   </url>
+  <url><loc>https://feng-tea.com/articles/20261227茶叶出口量减价增凤凰单丛上了全国品牌榜阿凤姐.html</loc><lastmod>2026-12-27</lastmod><changefreq>monthly</changefreq><priority>0.8</priority></url>
+  <url><loc>https://feng-tea.com/articles/20261228素材里查无此文但年末买壶的人这阵子更该多问两句阿凤姐.html</loc><lastmod>2026-12-28</lastmod><changefreq>monthly</changefreq><priority>0.8</priority></url>
+  <url><loc>https://feng-tea.com/articles/20261228霞婆问茶饮店洗牌茶底到底该信哪一家阿凤姐.html</loc><lastmod>2026-12-28</lastmod><changefreq>monthly</changefreq><priority>0.8</priority></url>
+  <url><loc>https://feng-tea.com/articles/20261228普洱市盯紧从叶子到杯子我劝你别光看包装上的字阿凤姐.html</loc><lastmod>2026-12-28</lastmod><changefreq>monthly</changefreq><priority>0.8</priority></url>
+  <url><loc>https://feng-tea.com/articles/20261229年末买壶先弄清一点它到底是泡茶用还是只拿来让人看阿凤姐.html</loc><lastmod>2026-12-29</lastmod><changefreq>monthly</changefreq><priority>0.8</priority></url>
+  <url><loc>https://feng-tea.com/articles/20261229一箱要寄出国的单丛多问了两句阿凤姐.html</loc><lastmod>2026-12-29</lastmod><changefreq>monthly</changefreq><priority>0.8</priority></url>
+  <url><loc>https://feng-tea.com/articles/20261229景迈山芒景村改电制茶柴火味少了古树茶还香吗阿凤姐.html</loc><lastmod>2026-12-29</lastmod><changefreq>monthly</changefreq><priority>0.8</priority></url>
 </urlset>
